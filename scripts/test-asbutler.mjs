@@ -123,11 +123,11 @@ await check('targetArgs omits what it does not have', () => {
   assert.deepStrictEqual(asb.targetArgs({ store: '' }), [])
 })
 
-// rename exits 0 on failure, so only the error field distinguishes success.
+// rename prints its JSON even on failure, and the error field is what says so.
 await assert.rejects(
   () => asb.renameSession(fake('{"id":"x","title":"t","error":"no session with id \\"x\\""}'), { id: 'x', store: '' }, 't'),
   /no session with id/)
-console.log('  ok  renameSession surfaces the error field despite exit 0')
+console.log('  ok  renameSession surfaces the error field')
 passed++
 
 await check('isPlaceholderTitle matches only the synthesised form', () => {

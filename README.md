@@ -21,7 +21,7 @@ Tabby has no sidebar extension point (verified against `builtin-plugins/*/typing
 
 ## Requirements
 
-`asbutler` **>= 0.8.7** ([releases](https://github.com/aleck31/agent-session-butler/releases)), installed on whichever machine the terminal is on — this one for local shells, the remote host for SSH. Querying one directory matters: `--path` narrows before asbutler enriches, so one directory costs ~0.8s where machine-wide costs ~36s.
+`asbutler` **>= 0.8.7** ([releases](https://github.com/aleck31/agent-session-butler/releases)), installed on whichever machine the terminal is on — this one for local shells, the remote host for SSH. The pane queries only the terminal's directory (`--path`): ~0.3s once asbutler's enrich cache is warm, longer the first time a large directory is read.
 
 The binary is resolved by searching your login shell's `PATH` first — a GUI-launched Electron app only inherits `/usr/bin:/bin:/usr/sbin:/sbin` from launchd, so Tabby's own `PATH` doesn't find `~/.local/bin` — then `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`. On Windows it searches `%USERPROFILE%\.local\bin` and `%LOCALAPPDATA%\Programs` plus the system and user `%PATH%`, honouring `PATHEXT`. Override if it lives elsewhere:
 
@@ -61,7 +61,7 @@ Restart Tabby to load a rebuilt bundle — it reads plugins once at startup.
 
   Note it's iTerm2's OSC 1337 `CurrentDir=`; Tabby does not read the more widely documented OSC 7.
 
-- switching directory still costs a fresh ~1s `asbutler` subprocess; the pane makes that legible rather than faster, since querying more widely is the wrong fix
+- switching directory costs a fresh `asbutler` subprocess (~0.3s warm); the pane dims the previous rows meanwhile rather than caching other directories
 
 Managing sessions across directories is deliberately not here — that's what `asbutler webui` is for. This pane only ever deals with the focused terminal's directory.
 

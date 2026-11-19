@@ -320,8 +320,8 @@ export async function listSessions(runner: Runner, cwd: string): Promise<AgentSe
 }
 
 /**
- * `rename` returns one object, not an array, and exits 0 even when it fails — the `error`
- * field is the only signal. Writes the title into the agent's own metadata.
+ * `rename` returns one object, not an array, printed even when it exits non-zero — the `error`
+ * field says why. Writes the title into the agent's own metadata.
  */
 export async function renameSession(
   runner: Runner,

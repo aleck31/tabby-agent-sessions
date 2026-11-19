@@ -55,7 +55,7 @@ export class AgentSessionsButtonProvider extends ToolbarButtonProvider {
   }
 }
 
-/** Needs asbutler >= 0.6.1; set an absolute path here if it's not on PATH. */
+/** Needs asbutler >= 0.8.7; set an absolute path here if it's not on PATH. */
 @Injectable()
 export class AgentSessionsConfigProvider extends ConfigProvider {
   defaults = {
