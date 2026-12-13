@@ -33,8 +33,17 @@ npm install
 npm run check          # tsc --noEmit + Angular template parse + unit tests
 npm test               # asbutler transport/parsing only; needs no Angular
 npm run build          # or: npm run watch
-ln -sfn "$PWD" ~/Library/Application\ Support/tabby/plugins/node_modules/tabby-agent-sessions
 ```
+
+Load the checkout into Tabby by registering it in the plugins folder's `package.json`, which links it:
+
+```bash
+cd ~/Library/Application\ Support/tabby/plugins
+[ -f package.json ] || echo '{}' > package.json
+npm install "file:/path/to/tabby-agent-sessions"
+```
+
+Don't symlink it into `plugins/node_modules` by hand: Tabby installs plugins with npm's Arborist, which deletes anything there that `package.json` doesn't list, so the next plugin install or update from Tabby would remove it (Eugeny/tabby#11521).
 
 Restart Tabby to load a rebuilt bundle — it reads plugins once at startup.
 
