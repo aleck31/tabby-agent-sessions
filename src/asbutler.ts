@@ -63,6 +63,16 @@ export function isTrustedCwd(cwd: string, win = IS_WINDOWS): boolean {
   return !win || win32.isAbsolute(cwd)
 }
 
+/**
+ * The directory in a PowerShell (`PS E:\Toys> `) or cmd (`E:\Toys>`) prompt line. Only the
+ * shell prints these at the cursor, so unlike Tabby's scrape of all output an agent printing
+ * a path cannot move it. Custom prompts (oh-my-posh, starship) don't match and return null.
+ */
+export function promptCwd(line: string | null): string | null {
+  const m = /^(?:PS )?([A-Za-z]:\\[^<>:"|?*]*)>/.exec(line ?? '')
+  return m ? m[1] : null
+}
+
 export function resolveBinary(configured: string, path: string): string | null {
   const expanded = configured.startsWith('~')
     ? join(homedir(), configured.slice(1))

@@ -228,6 +228,19 @@ await check('isTrustedCwd rejects drive-relative guesses scraped from output on 
   assert.ok(asb.isTrustedCwd('/home/ubuntu', false))
 })
 
+await check('promptCwd reads PowerShell and cmd prompts, nothing else', () => {
+  assert.strictEqual(asb.promptCwd('PS E:\\Toys> '), 'E:\\Toys')
+  assert.strictEqual(asb.promptCwd('PS E:\\Toys> kiro-cli chat'), 'E:\\Toys')
+  assert.strictEqual(asb.promptCwd('PS D:\\>'), 'D:\\')
+  assert.strictEqual(asb.promptCwd('C:\\Users\\xxs_e>dir'), 'C:\\Users\\xxs_e')
+  // What an agent prints is never a prompt, even when it names a real directory.
+  assert.strictEqual(asb.promptCwd('Saved to "E:\\Toys\\TV\\" as requested'), null)
+  assert.strictEqual(asb.promptCwd('> Initializing · type to queue a message'), null)
+  assert.strictEqual(asb.promptCwd('Learn more: https://kiro.dev/docs/cli/v3/'), null)
+  assert.strictEqual(asb.promptCwd('PS HKLM:\\Software>'), null)
+  assert.strictEqual(asb.promptCwd(null), null)
+})
+
 await check('looksLikePath recognises Windows locations', () => {
   // The screenshot's case: a drive-letter path must not be treated as a bare command.
   assert.ok(asb.looksLikePath('C:\\Users\\xxs_e\\.local\\bin\\asbutler.exe', true))

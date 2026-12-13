@@ -20,6 +20,7 @@ import {
   remoteRunner,
   isPlaceholderTitle,
   isTrustedCwd,
+  promptCwd,
   rowKey,
   shortIds,
   removeSessions as asbutlerRemove,
@@ -237,8 +238,9 @@ export class SessionListTabComponent extends BaseTabComponent {
 
   /** Set while showing a directory the terminal no longer reports; see focusedCwd. */
   heldCwd = false
-  private cwdTab: any = null
-  private lastCwd: string | null = null
+  private lastCwds = new WeakMap<object, string>()
+  /** Local Windows tabs whose prompt we have read; Tabby's output scrape is ignored for them. */
+  private promptTabs = new WeakSet<object>()
 
   /** Display ids, recomputed with the visible rows so a colliding group gets a longer window. */
   private short = new Map<string, string>()
@@ -630,8 +632,8 @@ export class SessionListTabComponent extends BaseTabComponent {
    * does not survive minification.
    */
   private async runnerFor(session: any): Promise<Runner> {
-    const client = session?.ssh?.ssh
-    if (client?.openSessionChannel && client?.activateChannel) {
+    const client = sshClient(session)
+    if (client) {
       return remoteRunner(client, session.ssh.profile?.options?.host ?? 'the remote host')
     }
     const path = await childPath()
@@ -648,9 +650,10 @@ export class SessionListTabComponent extends BaseTabComponent {
 
   /**
    * cwd of the focused sibling, or the last one *that same terminal* reported. Windows has no
-   * reliable cwd API: Tabby scrapes the prompt, so a full-screen agent leaves it with nothing
-   * to read. Held per tab, never across tabs — inheriting another pane's directory would be
-   * a confident wrong answer (ADR-0001 D5).
+   * reliable cwd API: Tabby scrapes all output, so an agent printing a path moves it. A local
+   * Windows tab is therefore read from its prompt line; once a tab has shown a prompt, Tabby's
+   * guess is never used for it. Held per tab, never across tabs — inheriting another pane's
+   * directory would be a confident wrong answer (ADR-0001 D5).
    */
   private async focusedCwd(): Promise<string | null> {
     for (const tab of this.siblingCandidates()) {
@@ -658,19 +661,44 @@ export class SessionListTabComponent extends BaseTabComponent {
       if (!session?.supportsWorkingDirectory?.()) {
         continue
       }
-      const cwd = await session.getWorkingDirectory()
+      const fromPrompt = IS_WINDOWS && !sshClient(session) ? promptCwd(cursorLine(tab)) : null
+      if (fromPrompt) {
+        this.promptTabs.add(tab)
+      }
+      const cwd = fromPrompt ?? (this.promptTabs.has(tab) ? null : await session.getWorkingDirectory())
       if (cwd && isTrustedCwd(cwd)) {
-        this.cwdTab = tab
-        this.lastCwd = cwd
+        this.lastCwds.set(tab, cwd)
         this.heldCwd = false
         return cwd
       }
-      if (tab === this.cwdTab && this.lastCwd) {
+      const held = this.lastCwds.get(tab)
+      if (held) {
         this.heldCwd = true
-        return this.lastCwd
+        return held
       }
     }
     this.heldCwd = false
     return null
   }
+}
+
+/** An SSH shell holds its SSHSession on `.ssh`, whose `.ssh` is the live russh client. */
+function sshClient(session: any): any {
+  const client = session?.ssh?.ssh
+  return client?.openSessionChannel && client?.activateChannel ? client : null
+}
+
+/** Text of the logical line under the cursor, joining rows the terminal soft-wrapped. */
+function cursorLine(tab: any): string | null {
+  const buffer = tab.frontend?.xterm?.buffer?.active
+  if (!buffer) {
+    return null
+  }
+  let y = buffer.baseY + buffer.cursorY
+  let text = buffer.getLine(y)?.translateToString(true) ?? ''
+  while (y > 0 && buffer.getLine(y)?.isWrapped) {
+    y--
+    text = (buffer.getLine(y)?.translateToString(false) ?? '') + text
+  }
+  return text
 }

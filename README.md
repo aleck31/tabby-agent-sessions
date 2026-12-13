@@ -44,7 +44,7 @@ Restart Tabby to load a rebuilt bundle — it reads plugins once at startup.
 
 - delete is permanent, and can't be made recoverable here — asbutler unlinks the file and the JSON row exposes no path, which also rules out reveal-in-Finder entirely
 - no `TabRecoveryProvider`, so the pane doesn't survive a restart (and `recoverTabs` is off in this config anyway)
-- **on Windows the directory is scraped from terminal output**, not queried — PowerShell doesn't move its process cwd on `cd` — so a full-screen agent leaves Tabby nothing to read. The pane then holds that terminal's last reported directory and says so, rather than emptying. To fix it properly, have your prompt report the directory — Tabby prefers a reported cwd over everything else and keeps it, so it stays correct while an agent owns the screen. Append to your `$PROFILE` (`notepad $PROFILE`), since running it in a session only lasts that session:
+- **on Windows there is no cwd to query** — PowerShell doesn't move its process cwd on `cd` — and Tabby's fallback scrapes *all* terminal output for anything path-like, so an agent printing a path moves it. The pane instead reads the directory from the PowerShell (`PS E:\Toys>`) or cmd (`E:\Toys>`) prompt under the cursor, and while an agent owns the screen it holds that terminal's last prompt directory and says so. A custom prompt (oh-my-posh, starship) isn't recognised and falls back to Tabby's scrape; to fix that, have your prompt report the directory — Tabby prefers a reported cwd over everything else. Append to your `$PROFILE` (`notepad $PROFILE`), since running it in a session only lasts that session:
 
   ```powershell
   function prompt { "$([char]27)]1337;CurrentDir=$($PWD.Path)$([char]7)PS $($PWD.Path)> " }
