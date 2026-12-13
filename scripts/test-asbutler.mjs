@@ -221,6 +221,13 @@ await check('executableNames appends PATHEXT on Windows only', () => {
   assert.deepStrictEqual(asb.executableNames('ASBUTLER.EXE', true, '.exe'), ['ASBUTLER.EXE'])
 })
 
+await check('isTrustedCwd rejects drive-relative guesses scraped from output on Windows', () => {
+  assert.ok(!asb.isTrustedCwd('e:', true))
+  assert.ok(asb.isTrustedCwd('D:\\', true))
+  assert.ok(asb.isTrustedCwd('C:\\Users\\xxs_e', true))
+  assert.ok(asb.isTrustedCwd('/home/ubuntu', false))
+})
+
 await check('looksLikePath recognises Windows locations', () => {
   // The screenshot's case: a drive-letter path must not be treated as a bare command.
   assert.ok(asb.looksLikePath('C:\\Users\\xxs_e\\.local\\bin\\asbutler.exe', true))

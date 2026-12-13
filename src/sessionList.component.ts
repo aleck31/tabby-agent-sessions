@@ -19,6 +19,7 @@ import {
   needsAllWithId,
   remoteRunner,
   isPlaceholderTitle,
+  isTrustedCwd,
   rowKey,
   shortIds,
   removeSessions as asbutlerRemove,
@@ -658,7 +659,7 @@ export class SessionListTabComponent extends BaseTabComponent {
         continue
       }
       const cwd = await session.getWorkingDirectory()
-      if (cwd) {
+      if (cwd && isTrustedCwd(cwd)) {
         this.cwdTab = tab
         this.lastCwd = cwd
         this.heldCwd = false

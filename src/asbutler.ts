@@ -54,6 +54,15 @@ export function looksLikePath(value: string, win = IS_WINDOWS): boolean {
     : posix.isAbsolute(value) || value.includes('/')
 }
 
+/**
+ * Tabby on Windows guesses the cwd by regex-scraping terminal output, so text like Kiro's
+ * "Learn more: https://…" yields `e:` (drive-relative, yet a real directory). A shell prompt
+ * always carries an absolute path, so anything else is noise.
+ */
+export function isTrustedCwd(cwd: string, win = IS_WINDOWS): boolean {
+  return !win || win32.isAbsolute(cwd)
+}
+
 export function resolveBinary(configured: string, path: string): string | null {
   const expanded = configured.startsWith('~')
     ? join(homedir(), configured.slice(1))
