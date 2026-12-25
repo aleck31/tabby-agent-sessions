@@ -21,6 +21,8 @@ The list is read when the directory changes, when the agent in the terminal fini
 
 ## Which agent needs you
 
+With **Show profile icon on tab** turned on in Tabby's Window settings (it is off by default), a tab running an agent shows that agent's icon.
+
 The line under a tab's name shows what the agent in it is doing:
 
 | Colour | Meaning |

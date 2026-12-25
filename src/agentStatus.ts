@@ -17,6 +17,9 @@ const MAX_REPORT = 4096
 const MAX_RECORDS = 256
 const ID = /^[A-Za-z0-9_.+-]{1,32}(\/[A-Za-z0-9_.+-]{1,32}){0,7}$/
 
+/** asbutler's `agent`, by the name each gives itself in OSC 7501. */
+const AGENTS: Record<string, string> = { 'claude-code': 'Claude Code', codex: 'Codex', 'kiro-cli': 'Kiro' }
+
 export const STATUS_QUERY_REPLY =
   '\x1b]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth\x1b\\'
 
@@ -102,6 +105,15 @@ export class TerminalAgents {
     return [...this.records.values()].find(r => r.state === 'blocked')?.state ?? this.records.get('')?.state ?? null
   }
 
+  /** asbutler's name for the agent running here; null for one it does not know, or none. */
+  get agent(): string | null {
+    return this.running ? AGENTS[this.app ?? ''] ?? null : null
+  }
+
+  private get app(): string | undefined {
+    return [...this.records.values()].find(r => r.app)?.app
+  }
+
   /** The most urgent state nobody has seen yet; null when there is nothing to show. */
   get urgent(): State | null {
     const shown = [...this.records.values()].filter(r => !r.seen).map(r => r.state)
@@ -146,10 +158,10 @@ export class TerminalAgents {
     if (named.length) {
       return named[0]
     }
-    const app = [...this.records.values()].find(r => r.app)?.app
+    const agent = this.agent
     const title = this.title.replace(/^[^\p{L}\p{N}"'([/]+\s/u, '').trim()
-    const parts = app === 'codex' ? title.split(' | ') : [title]
-    const titled = rows.filter(s => appOf(s.agent) === app && parts.some(part => sameTitle(s.title, part)))
+    const parts = agent === 'Codex' ? title.split(' | ') : [title]
+    const titled = rows.filter(s => s.agent === agent && parts.some(part => sameTitle(s.title, part)))
     if (titled.length === 1) {
       return titled[0]
     }
@@ -206,11 +218,6 @@ function sameTitle(listed: string, shown: string): boolean {
   const [a, b] = [listed, shown].map(t => t.replace(/\s+/g, ' ').trim())
   const [startA, startB] = [a, b].map(t => t.replace(/(…|\.{3})$/, ''))
   return !!startA && !!startB && (a === b || (startB !== b && a.startsWith(startB)) || (startA !== a && b.startsWith(startA)))
-}
-
-/** The name an agent gives itself in OSC 7501. */
-function appOf(agent: string): string {
-  return ({ 'Claude Code': 'claude-code', Codex: 'codex', Kiro: 'kiro-cli' } as Record<string, string>)[agent] ?? agent
 }
 
 export function mostUrgent(states: (State | null)[]): State | null {

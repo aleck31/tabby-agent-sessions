@@ -5,6 +5,7 @@ import { startWith } from 'rxjs/operators'
 import { AppService, BaseTabComponent, HotkeysService, NotificationsService, SplitTabComponent } from 'tabby-core'
 
 import { OscReader, STATUS_QUERY_REPLY, State, TerminalAgents, mostUrgent } from './agentStatus'
+import { AGENT_ICONS } from './icons'
 
 export const NEXT_WAITING_HOTKEY = 'agent-sessions-next-waiting'
 
@@ -15,6 +16,10 @@ const COLORS: Partial<Record<State, string>> = {
   done: '#3fb26f',
   working: 'rgba(128, 140, 155, .75)',
 }
+
+/** Sized here: Tabby stretches an svg in a tab's icon to 100% of a box that has no size. */
+const TAB_ICONS = Object.fromEntries(Object.entries(AGENT_ICONS)
+  .map(([agent, svg]) => [agent, svg.replace('<svg ', '<svg style="width: 14px; height: 14px; display: block; margin-right: 3px" ')]))
 
 /** First in a session's middleware, since Tabby's own keeps some sequences to itself. Passes everything on. */
 class AgentTap {
@@ -140,26 +145,18 @@ export class AgentStatusService {
     return mostUrgent(this.terminalsIn(top).map(t => this.agents.get(t)?.urgent ?? null))
   }
 
-  /**
-   * Lays the status over the tab's colour without setting it, so a colour the user or profile chose
-   * comes back by itself and is never saved over. A split's own colour is only its focused pane's.
-   */
+  /** The focused pane's agent, else any in the tab. */
+  private icon(top: BaseTabComponent): string | null {
+    const focused = top instanceof SplitTabComponent ? top.getFocusedTab() : null
+    const agent = [focused, ...this.terminalsIn(top)].map(t => this.agents.get(t)?.agent).find(a => a)
+    return agent ? TAB_ICONS[agent] ?? null : null
+  }
+
   private paint(top: BaseTabComponent): void {
-    if (this.painted.has(top)) {
-      return
-    }
-    this.painted.add(top)
-    let proto = Object.getPrototypeOf(top)
-    while (proto && !Object.getOwnPropertyDescriptor(proto, 'color')) {
-      proto = Object.getPrototypeOf(proto)
-    }
-    const own = proto && Object.getOwnPropertyDescriptor(proto, 'color')
-    if (own?.get && own.set) {
-      Object.defineProperty(top, 'color', {
-        configurable: true,
-        get: () => COLORS[this.urgent(top) ?? 'idle'] ?? own.get!.call(top),
-        set: value => own.set!.call(top, value),
-      })
+    if (!this.painted.has(top)) {
+      this.painted.add(top)
+      overlay(top, 'color', () => COLORS[this.urgent(top) ?? 'idle'] ?? null)
+      overlay(top, 'icon', () => this.icon(top))
     }
   }
 
@@ -175,6 +172,25 @@ export class AgentStatusService {
     if (next instanceof SplitTabComponent) {
       next.focus(this.terminalsIn(next).find(t => this.agents.get(t)?.urgent === 'blocked'))
     }
+  }
+}
+
+/**
+ * Shows `value` in place of a tab's own property without setting it, so what the user or profile chose
+ * comes back by itself and is never saved over. A split's own is only its focused pane's.
+ */
+function overlay(top: BaseTabComponent, name: 'color' | 'icon', value: () => string | null): void {
+  let proto = Object.getPrototypeOf(top)
+  while (proto && !Object.getOwnPropertyDescriptor(proto, name)) {
+    proto = Object.getPrototypeOf(proto)
+  }
+  const own = proto && Object.getOwnPropertyDescriptor(proto, name)
+  if (own?.get && own.set) {
+    Object.defineProperty(top, name, {
+      configurable: true,
+      get: () => value() ?? own.get!.call(top),
+      set: v => own.set!.call(top, v),
+    })
   }
 }
 
