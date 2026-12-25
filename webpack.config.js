@@ -1,3 +1,4 @@
+const fs = require('fs')
 const path = require('path')
 const webpack = require('webpack')
 
@@ -24,6 +25,12 @@ module.exports = {
     rules: [{ test: /\.ts$/, use: { loader: 'ts-loader', options: { transpileOnly: false } } }],
   },
   plugins: [
+    new webpack.BannerPlugin({
+      banner: `/*!\n${fs.readFileSync(path.join(__dirname, 'src/NOTICE.txt'), 'utf8')}*/`,
+      raw: true,
+      // After minifying, which would move it to a file of its own.
+      stage: webpack.Compilation.PROCESS_ASSETS_STAGE_OPTIMIZE_SIZE + 1,
+    }),
     new webpack.DefinePlugin({
       __PLUGIN_BUILD__: JSON.stringify(`${version}+${new Date().toISOString().slice(11, 19)}`),
     }),

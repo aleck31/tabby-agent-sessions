@@ -92,3 +92,9 @@ Restart Tabby to load a rebuilt bundle — it reads plugins once at startup.
 Managing sessions across directories is deliberately not here — that's what `asbutler webui` is for. The sidebar only ever deals with the current terminal's directory.
 
 Note the 2s cwd poll is **not** a gap: `focusChanged$` alone misses a plain `cd`, which Tabby emits no event for. Removing it leaves the directory silently stale.
+
+## License
+
+[GNU Affero General Public License v3.0 or later](./LICENSE) (`AGPL-3.0-or-later`), Copyright (c) 2026 iX. Versions up to 0.5.0 were released under MIT.
+
+The agent logos come from [Lobe Icons](https://github.com/lobehub/lobe-icons) and keep its MIT license, reproduced in the bundle's header.

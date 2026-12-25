@@ -6,7 +6,7 @@
     "tabby-plugin"
   ],
   "main": "dist/index.js",
-  "license": "MIT",
+  "license": "AGPL-3.0-or-later",
   "author": "aleck31",
   "repository": {
     "type": "git",
