@@ -122,6 +122,7 @@ interface Place {
             <option value="messages">Most messages</option>
             <option value="size">Largest</option>
           </select>
+          <span class="as-ic as-sort-ic" [innerHTML]="ui.sort"></span>
         </div>
       </ng-container>
 
@@ -260,9 +261,11 @@ interface Place {
                color: var(--as-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
     .as-chip:hover { background: var(--as-field); }
     .as-chip.as-chip-on { background: var(--as-field); color: var(--as-strong); }
-    .as-sort { margin-left: auto; height: 24px; padding: 0; background: none; border: 0; border-radius: 6px;
+    .as-sort { margin-left: auto; height: 24px; padding: 0 20px 0 0; appearance: none; field-sizing: content; background: none; border: 0; border-radius: 6px;
                color: var(--as-dim); font: inherit; cursor: pointer; }
-    .as-sort:hover { color: var(--as-strong); }
+    .as-sort:hover, .as-sort:hover + .as-sort-ic { color: var(--as-strong); }
+    /* Laid over the select, in place of its arrow, and lets clicks through to it. */
+    .as-sort-ic { margin-left: -18px; color: var(--as-dim); pointer-events: none; }
     .as-sort option { background: var(--theme-bg); color: var(--theme-fg); }
     .as-bulk { flex: none; padding: 6px 14px; display: flex; align-items: center; gap: 14px; color: var(--as-strong);
                background: color-mix(in srgb, var(--theme-primary) 22%, transparent); }
