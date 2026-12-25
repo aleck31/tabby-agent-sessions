@@ -292,4 +292,41 @@ await check('shortIds falls back when two ids are identical', () => {
   assert.strictEqual(asb.shortIds(ids).get(ids[0]), '4a951bcf')
 })
 
+await check('lastTurnOf takes the prompt and the final reply, skipping empty ones', () => {
+  const turn = asb.lastTurnOf({ turns: [{ messages: [
+    { role: 'user', text: '# Brief\n\nfix **it**' },
+    { role: 'assistant', text: 'looking' },
+    { role: 'assistant', text: 'Done: `a.ts`\n\n| a | b |\n|---|---|\n' },
+    { role: 'assistant', text: '  ' },
+  ] }] })
+  assert.deepStrictEqual(turn, { user: 'Brief fix it', agent: 'Done: a.ts | a | b |' })
+  assert.deepStrictEqual(asb.lastTurnOf({ turns: [] }), { user: undefined, agent: undefined })
+})
+
+await check('placeKey separates hosts that share a path', () => {
+  const ssh = host => ({ options: { user: 'ubuntu', host, port: 22 } })
+  const keys = [undefined, ssh('a'), ssh('b')].map(p => asb.placeKey('/home/ubuntu', p))
+  assert.strictEqual(new Set(keys).size, 3)
+  assert.strictEqual(asb.placeKey('/home/ubuntu', ssh('a')), keys[1])
+})
+
+await check('sortSessions orders by instant across offsets', () => {
+  const rows = [
+    { id: 'old', modifiedAt: '2026-12-25T09:00:00+08:00', messageCount: 9, fileSize: 1 },
+    { id: 'new', modifiedAt: '2026-12-25T02:00:00+00:00', messageCount: 1, fileSize: 5 },
+  ]
+  assert.deepStrictEqual(asb.sortSessions(rows, 'updated').map(r => r.id), ['new', 'old'])
+  assert.deepStrictEqual(asb.sortSessions(rows, 'messages').map(r => r.id), ['old', 'new'])
+})
+
+await check('ago and splitCwd read as the card shows them', () => {
+  const now = Date.parse('2026-12-25T12:00:00Z')
+  const at = ms => asb.ago(new Date(now - ms).toISOString(), now)
+  assert.deepStrictEqual([at(5e3), at(3e5), at(72e5), at(4 * 864e5), at(40 * 864e5)], ['just now', '5m ago', '2h ago', '4d ago', '1mo ago'])
+  assert.deepStrictEqual(asb.splitCwd('/Users/a/repos/x', '/Users/a'), ['~/repos/', 'x'])
+  assert.deepStrictEqual(asb.splitCwd('/Users/ab/x', '/Users/a'), ['/Users/ab/', 'x'])
+  assert.deepStrictEqual(asb.splitCwd('C:\\\\w\\\\x'.replace(/\\\\/g, '\\')), ['C:\\w\\', 'x'])
+  assert.deepStrictEqual(asb.splitCwd('/'), ['', '/'])
+})
+
 console.log(`\n${passed} passed`)

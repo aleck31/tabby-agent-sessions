@@ -10,11 +10,14 @@ import {
 } from 'tabby-core'
 
 import { DEFAULT_PANE_WIDTH_PX } from './paneWidth'
-import { SessionListTabComponent } from './sessionList.component'
+import { SessionListComponent } from './sessionList.component'
+import { SessionPaneComponent } from './sessionPane.component'
+import { SidebarComponent } from './sidebar.component'
+import { SidebarService } from './sidebar.service'
 
 const ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor">
-  <rect x="1" y="2" width="4.5" height="12" rx="1" opacity=".55"/>
-  <rect x="7" y="2" width="8" height="12" rx="1" opacity=".9"/>
+  <rect x="1" y="2" width="8" height="12" rx="1" opacity=".55"/>
+  <rect x="10.5" y="2" width="4.5" height="12" rx="1" opacity=".9"/>
 </svg>`
 
 @Injectable()
@@ -22,6 +25,7 @@ export class AgentSessionsButtonProvider extends ToolbarButtonProvider {
   constructor(
     private app: AppService,
     private tabs: TabsService,
+    private sidebar: SidebarService,
   ) {
     super()
   }
@@ -31,25 +35,25 @@ export class AgentSessionsButtonProvider extends ToolbarButtonProvider {
       icon: ICON,
       title: 'Agent Sessions',
       weight: 5,
-      click: () => this.toggle(),
+      click: () => { this.sidebar.toggle() || this.togglePane() },
     }]
   }
 
-  /** Tabby has no sidebar API — a split pane holding our own tab is the supported equivalent. */
-  private async toggle(): Promise<void> {
+  /** Fallback built on Tabby's public API alone, for when the sidebar finds no place to go. */
+  private async togglePane(): Promise<void> {
     const top = this.app.activeTab
     if (!(top instanceof SplitTabComponent)) {
       return
     }
 
-    const existing = top.getAllTabs().find(t => t instanceof SessionListTabComponent)
+    const existing = top.getAllTabs().find(t => t instanceof SessionPaneComponent)
     if (existing) {
       existing.destroy()
       return
     }
 
     const relative = top.getFocusedTab() ?? top.getAllTabs()[0] ?? null
-    const panel = this.tabs.create({ type: SessionListTabComponent })
+    const panel = this.tabs.create({ type: SessionPaneComponent })
     await top.addTab(panel, relative, 'r')
     // Width is the pane's own business — it has to hold it across window resizes.
   }
@@ -61,7 +65,7 @@ export class AgentSessionsConfigProvider extends ConfigProvider {
   defaults = {
     agentSessions: {
       binary: 'asbutler',
-      /** px, not a ratio — see DEFAULT_PANE_WIDTH_PX and the pane's holdWidth(). */
+      /** px; dragging the sidebar's edge saves it here. */
       width: DEFAULT_PANE_WIDTH_PX,
     },
   }
@@ -69,12 +73,15 @@ export class AgentSessionsConfigProvider extends ConfigProvider {
 
 @NgModule({
   imports: [CommonModule],
-  declarations: [SessionListTabComponent],
+  declarations: [SessionListComponent, SessionPaneComponent, SidebarComponent],
   providers: [
     { provide: ToolbarButtonProvider, useClass: AgentSessionsButtonProvider, multi: true },
     { provide: ConfigProvider, useClass: AgentSessionsConfigProvider, multi: true },
   ],
 })
-export default class AgentSessionsModule { }
+export default class AgentSessionsModule {
+  /** Injected so it exists at startup and can restore an open sidebar. */
+  constructor(_sidebar: SidebarService) { }
+}
 
-export { SessionListTabComponent }
+export { SessionPaneComponent }

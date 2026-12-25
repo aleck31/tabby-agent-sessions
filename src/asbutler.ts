@@ -442,3 +442,74 @@ export function humanSize(bytes: number): string {
   }
   return `${i === 0 ? n : n.toFixed(1)} ${units[i]}`
 }
+
+/** The last thing the user asked and the agent's last words on it; either is absent when the turn has none. */
+export interface LastTurn { user?: string, agent?: string }
+
+/** Reads one session's file, so it runs for a single expanded card, never per row. */
+export async function showLastTurn(
+  runner: Runner,
+  s: { id: string, store: string, cwd?: string },
+): Promise<LastTurn> {
+  const stdout = await runner.run(['show', s.id, '--tail', '1', ...targetArgs(s)])
+  try {
+    return lastTurnOf(JSON.parse(stdout))
+  } catch {
+    throw new Error(`asbutler show on ${runner.where} returned non-JSON output`)
+  }
+}
+
+export function lastTurnOf(shown: { turns?: { messages?: { role: string, text?: string }[] }[] }): LastTurn {
+  const messages = (shown.turns?.[shown.turns.length - 1]?.messages ?? []).filter(m => m.text?.trim())
+  const agent = messages.filter(m => m.role !== 'user')
+  return {
+    user: plainText(messages.find(m => m.role === 'user')?.text),
+    agent: plainText(agent[agent.length - 1]?.text),
+  }
+}
+
+/** One paragraph without the Markdown marks that only add noise at card size. */
+function plainText(text: string | undefined): string | undefined {
+  return text
+    ?.replace(/^\s*(#{1,6}\s+|```.*$|[-=|:\s]{3,}$)/gm, '')
+    .replace(/\*\*|`/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 600)
+}
+
+export function ago(iso: string, now = Date.now()): string {
+  const minutes = Math.floor((now - Date.parse(iso)) / 60000)
+  if (minutes < 1) {
+    return 'just now'
+  }
+  const units: [number, string][] = [[525600, 'y'], [43200, 'mo'], [1440, 'd'], [60, 'h'], [1, 'm']]
+  const [size, unit] = units.find(([n]) => minutes >= n)!
+  return `${Math.floor(minutes / size)}${unit} ago`
+}
+
+export type SortKey = 'updated' | 'messages' | 'size'
+
+/** Parse, don't string-compare: modifiedAt carries a numeric offset, so lexical order breaks across offsets. */
+export function sortSessions<T extends AgentSession>(sessions: T[], by: SortKey): T[] {
+  const value = (s: AgentSession) =>
+    by === 'messages' ? s.messageCount : by === 'size' ? s.fileSize : Date.parse(s.modifiedAt)
+  return [...sessions].sort((a, b) => value(b) - value(a))
+}
+
+/**
+ * Names a directory on a machine. The sidebar follows every tab, and two SSH hosts often share a
+ * path such as /home/ubuntu; keyed on the path alone, one host's rows would pass for the other's.
+ */
+export function placeKey(cwd: string, sshProfile?: { options?: { user?: string, host?: string, port?: number } }): string {
+  const o = sshProfile?.options
+  return `${sshProfile ? `${o?.user ?? ''}@${o?.host ?? ''}:${o?.port ?? ''}` : 'local'}\u0000${cwd}`
+}
+
+/** `~/repos/` + `name`, so the part that identifies the directory can stand out and survive clipping. */
+export function splitCwd(cwd: string, home = ''): [string, string] {
+  const inHome = home && (cwd === home || cwd.startsWith(home + '/') || cwd.startsWith(home + '\\'))
+  const shown = inHome ? '~' + cwd.slice(home.length) : cwd
+  const cut = Math.max(shown.lastIndexOf('/'), shown.lastIndexOf('\\')) + 1
+  return cut < shown.length ? [shown.slice(0, cut), shown.slice(cut)] : ['', shown]
+}

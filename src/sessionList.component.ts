@@ -1,6 +1,12 @@
-import { Component, ElementRef, Injector } from '@angular/core'
+import { Component, ElementRef, EventEmitter, Input, NgZone, OnDestroy, OnInit, Output } from '@angular/core'
+import { DomSanitizer, SafeHtml } from '@angular/platform-browser'
+import { homedir } from 'os'
+import { EMPTY, Subject, merge, of } from 'rxjs'
+import { startWith, switchMap, takeUntil } from 'rxjs/operators'
 import {
+  AppService,
   BaseTabComponent,
+  ConfigService,
   NotificationsService,
   PlatformService,
   SplitTabComponent,
@@ -9,47 +15,80 @@ import {
 import {
   AgentSession,
   IS_WINDOWS,
+  LastTurn,
   RemoveResult,
   Runner,
   SEARCH_DIRS,
+  SortKey,
+  ago,
   humanSize,
   listSessions,
   childPath,
   localRunner,
   needsAllWithId,
+  placeKey,
   remoteRunner,
   isPlaceholderTitle,
   isTrustedCwd,
   promptCwd,
   rowKey,
   shortIds,
+  showLastTurn,
+  sortSessions,
+  splitCwd,
   removeSessions as asbutlerRemove,
   resumeLine,
   renameSession,
   resolveBinary,
 } from './asbutler'
-import { PaneWidth } from './paneWidth'
+import { AGENT_ICONS, OTHER_AGENT_ICON, UI_ICONS } from './icons'
 
 /** Injected by webpack's DefinePlugin; tells you which bundle Tabby actually loaded. */
 declare const __PLUGIN_BUILD__: string
 
+/** Coming back to a tab re-reads its directory only when the rows are older than this. */
+const FRESH_MS = 30_000
+
+const NO_TERMINAL = 'no-terminal'
+const NO_DIRECTORY = 'no-directory'
+const STARTING = 'starting'
+
+/** How long a terminal may take to report its directory before the list says it doesn't. */
+const START_MS = 3000
+
+interface Place {
+  /** `placeKey` of the directory, or why there is none. */
+  id: string
+  cwd: string | null
+  /** The terminal stopped reporting a directory; this is the last one it reported. */
+  held: boolean
+  session: any
+}
+
 @Component({
   selector: 'agent-session-list',
   template: `
-    <!-- Classes stay as-prefixed: Tabby's global Bootstrap matches bare names like .row. -->
+    <!-- Classes stay as-prefixed: Tabby's global Bootstrap matches bare names like .row or .card. -->
     <div class="as-panel">
-      <div class="as-head">
+      <div class="as-head" [class.as-drag]="!pane">
         <strong>Agent Sessions</strong>
         <!-- Names the host when remote, so a wrong target or silent failure stays visible. -->
-        <span class="as-where" *ngIf="transport">{{ transport }}</span>
-        <button class="btn btn-link btn-sm" (click)="refresh()" [disabled]="loading"
+        <span class="as-where" *ngIf="transport" [title]="transport">{{ transport }}</span>
+        <button class="as-ib" (click)="refresh()" [disabled]="loading || !place.cwd"
                 [title]="(loading ? 'Loading…' : 'Refresh') + ' · build ' + build">
           <span class="as-spin" *ngIf="loading"></span>
-          <span *ngIf="!loading">↻</span>
+          <span class="as-ic" *ngIf="!loading" [innerHTML]="ui.refresh"></span>
+        </button>
+        <button class="as-ib" (click)="hide.emit()" title="Hide">
+          <span class="as-ic" [innerHTML]="ui.hide"></span>
         </button>
       </div>
-      <div class="as-cwd" [title]="cwd || ''">{{ cwd || 'no working directory' }}</div>
-      <div class="as-held" *ngIf="heldCwd"
+      <div class="as-cwd" [title]="place.cwd || ''">
+        <span class="as-ic" [innerHTML]="ui.folder"></span>
+        <span class="as-path" *ngIf="place.cwd">{{ cwdParts[0] }}<strong>{{ cwdParts[1] }}</strong></span>
+        <span class="as-path" *ngIf="!place.cwd">{{ noCwdMessage }}</span>
+      </div>
+      <div class="as-held" *ngIf="place.held"
            title="This terminal stopped reporting a directory — an agent is probably using the whole screen. Showing the last one it reported.">last reported directory</div>
       <div class="as-err" *ngIf="error">{{ error }}</div>
       <div class="as-hint" *ngIf="error?.includes('not installed')">
@@ -57,169 +96,288 @@ declare const __PLUGIN_BUILD__: string
         <a class="as-link" href="https://github.com/aleck31/agent-session-butler/releases"
            (click)="openReleases($event)">the asbutler releases page</a>
       </div>
-      <!-- Outside as-body, or the stale dimming makes these near-invisible on a first load. -->
-      <div class="as-empty" *ngIf="loading && sessions.length === 0">Querying asbutler…</div>
-      <div class="as-empty" *ngIf="!error && !loading && visible.length === 0">
-        {{ emptyMessage }}
-      </div>
 
-      <!-- Dimmed and inert while these rows belong to a directory we have already left. -->
-      <div class="as-body" [class.as-stale]="stale">
-      <!-- Filters the rows already fetched; re-querying with -a would cost another subprocess. -->
-      <div class="as-chips" *ngIf="agentCounts.length > 1">
-        <button class="as-chip" [class.as-chip-on]="agentFilter === null"
-                (click)="setAgentFilter(null)">All {{ sessions.length }}</button>
-        <button class="as-chip" *ngFor="let a of agentCounts"
-                [class.as-chip-on]="agentFilter === a.agent"
-                (click)="setAgentFilter(a.agent)">{{ a.agent }} {{ a.count }}</button>
-      </div>
+      <ng-container *ngIf="sessions.length">
+        <label class="as-search">
+          <span class="as-ic" [innerHTML]="ui.search"></span>
+          <input #search placeholder="Search sessions" spellcheck="false" [value]="query"
+                 (input)="setQuery(search.value)" (keydown.escape)="setQuery('')">
+        </label>
+        <!-- Filters the rows already fetched; re-querying with -a would cost another subprocess. -->
+        <div class="as-bar">
+          <button class="as-chip" [class.as-chip-on]="agentFilter === null"
+                  (click)="setAgentFilter(null)">All {{ sessions.length }}</button>
+          <ng-container *ngIf="agentCounts.length > 1">
+            <button class="as-chip" *ngFor="let a of agentCounts"
+                    [class.as-chip-on]="agentFilter === a.agent" [title]="a.agent"
+                    (click)="setAgentFilter(a.agent)">
+              <span class="as-ic" [innerHTML]="agentIcon(a.agent)"></span>{{ a.count }}
+            </button>
+          </ng-container>
+          <select class="as-sort" title="Sort by" [value]="sort" #sortBy (change)="setSort(sortBy.value)">
+            <option value="updated">Last updated</option>
+            <option value="messages">Most messages</option>
+            <option value="size">Largest</option>
+          </select>
+        </div>
+      </ng-container>
 
-      <div class="as-bulk" *ngIf="selectedIds.size > 1">
+      <div class="as-bulk" *ngIf="selectedIds.size > 1 && !stale">
         <span>{{ selectedIds.size }} selected</span>
-        <button class="as-act" (click)="clearSelection()">Clear</button>
-        <button class="as-act as-danger" (click)="removeSelected()">Delete</button>
+        <button (click)="clearSelection()">Clear</button>
+        <button class="as-danger" (click)="removeSelected()">Delete</button>
       </div>
 
-      <div class="as-row" *ngFor="let s of visible"
-           [class.as-selected]="selectedIds.has(key(s))"
-           [title]="rowHint(s)"
-           (click)="onRowClick(s, $event)"
-           (dblclick)="resume(s)">
-        <div class="as-line1">
-          <span class="as-when">{{ s.modifiedAt | date: 'MM-dd HH:mm' }}</span>
-          <span class="as-id">{{ shortId(s) }}</span>
-          <span class="as-orphan" *ngIf="s.orphan"
-                title="This session's directory no longer exists">orphan</span>
-          <span class="as-store" *ngIf="s.store" [class.as-stale-store]="s.store !== 'v3'"
-                [title]="storeHint(s)">{{ s.store }}</span>
-          <span class="as-lock" *ngIf="s.locked" title="held by a running agent">🔒</span>
-          <span class="as-size">{{ s.sizeHuman }}</span>
+      <!-- Dimmed and inert while these rows belong to a place we have already left. -->
+      <div class="as-list" [class.as-stale]="stale && sessions.length">
+        <div class="as-empty" *ngIf="loading && !sessions.length">Querying asbutler…</div>
+        <div class="as-empty" *ngIf="!error && !loading && !visible.length">{{ emptyMessage }}</div>
+
+        <div class="as-card" *ngFor="let s of visible; trackBy: trackRow"
+             [class.as-selected]="selectedIds.has(key(s))"
+             [class.as-open]="openId === key(s)"
+             (click)="onRowClick(s, $event)"
+             (dblclick)="resume(s)">
+          <div class="as-line">
+            <!-- stopPropagation on every handler: the card's click/dblclick must not fire while typing. -->
+            <input class="as-rename" *ngIf="editingId === key(s)" #renameInput
+                   [value]="editingTitle"
+                   (click)="$event.stopPropagation()"
+                   (dblclick)="$event.stopPropagation()"
+                   (keydown.enter)="commitRename(s, renameInput.value)"
+                   (keydown.escape)="cancelRename()"
+                   (blur)="commitRename(s, renameInput.value)">
+            <span class="as-title" *ngIf="editingId !== key(s)"
+                  [title]="s.title + '\\n\\n' + rowHint(s)">{{ s.title || '(untitled)' }}</span>
+            <!-- stopPropagation first: without it these also hit the card's select/resume handlers. -->
+            <span class="as-actions" (dblclick)="$event.stopPropagation()">
+              <button class="as-act" *ngIf="isResumable(s)" title="Resume in the terminal"
+                      (click)="$event.stopPropagation(); resume(s)" [innerHTML]="ui.resume"></button>
+              <button class="as-act" *ngIf="isRenamable(s)" title="Rename"
+                      (click)="$event.stopPropagation(); startRename(s)" [innerHTML]="ui.rename"></button>
+              <button class="as-act as-danger" title="Delete permanently"
+                      (click)="$event.stopPropagation(); remove(s)" [innerHTML]="ui.remove"></button>
+            </span>
+            <button class="as-act as-chevron" [title]="openId === key(s) ? 'Collapse' : 'Show the last turn'"
+                    (dblclick)="$event.stopPropagation()"
+                    (click)="$event.stopPropagation(); toggleDetails(s)" [innerHTML]="ui.chevron"></button>
+          </div>
+          <div class="as-meta">
+            <span class="as-ic" [innerHTML]="agentIcon(s.agent)"></span>
+            <span>{{ agentName(s.agent) }}</span>
+            <span class="as-tag" *ngIf="s.store" [class.as-old]="s.store !== 'v3'"
+                  [title]="storeHint(s)">{{ s.store }}</span>
+            <span class="as-tag as-orphan" *ngIf="s.orphan"
+                  title="This session's directory no longer exists">orphan</span>
+            <span class="as-inuse" *ngIf="s.locked" title="Held by a running agent">in use</span>
+            <span class="as-dot" [title]="breakdown(s)">{{ s.messageCount }} msgs</span>
+            <span class="as-dot" [title]="s.modifiedAt | date: 'yyyy-MM-dd HH:mm'">{{ ago(s.modifiedAt) }}</span>
+          </div>
+          <!-- Double-clicking a word here selects it instead of resuming. -->
+          <div class="as-details" *ngIf="openId === key(s)" (dblclick)="$event.stopPropagation()">
+            <div class="as-note" *ngIf="!last && !lastError">Reading the last turn…</div>
+            <div class="as-note" *ngIf="lastError">{{ lastError }}</div>
+            <ng-container *ngIf="last">
+              <div class="as-said" *ngIf="last.user"><b>You</b><p>{{ last.user }}</p></div>
+              <div class="as-said" *ngIf="last.agent"><b>{{ agentName(s.agent) }}</b><p>{{ last.agent }}</p></div>
+              <div class="as-note" *ngIf="!last.user && !last.agent">No text in the last turn</div>
+            </ng-container>
+            <div class="as-facts">{{ breakdown(s) }}<br>
+              {{ s.modifiedAt | date: 'yyyy-MM-dd HH:mm' }} · {{ s.sizeHuman }}<br>
+              <code>{{ s.id }}</code></div>
+            <div class="as-buttons">
+              <button class="as-primary" *ngIf="isResumable(s)" (click)="$event.stopPropagation(); resume(s)">Resume</button>
+              <button *ngIf="isRenamable(s)" (click)="$event.stopPropagation(); startRename(s)">Rename</button>
+              <button class="as-danger" (click)="$event.stopPropagation(); remove(s)">Delete</button>
+            </div>
+          </div>
         </div>
-        <!-- stopPropagation on every handler: the row's click/dblclick must not fire while typing. -->
-        <input class="as-rename" *ngIf="editingId === key(s)" #renameInput
-               [value]="editingTitle"
-               (click)="$event.stopPropagation()"
-               (dblclick)="$event.stopPropagation()"
-               (keydown.enter)="commitRename(s, renameInput.value)"
-               (keydown.escape)="cancelRename()"
-               (blur)="commitRename(s, renameInput.value)">
-        <!-- Own tooltip: the title is ellipsised, so hovering it must still reveal the full text. -->
-        <div class="as-title" *ngIf="editingId !== key(s)" [title]="s.title">
-          {{ s.title || '(untitled)' }}
-        </div>
-        <div class="as-meta" [title]="breakdownHint(s)">
-          {{ s.agent }} · {{ s.messageCount }} msgs{{ yoursSuffix(s) }}
-        </div>
-        <!-- stopPropagation first: without it these also hit the row's select/resume handlers. -->
-        <span class="as-actions">
-          <button class="as-act" *ngIf="isResumable(s)" title="Resume this session"
-                  (click)="$event.stopPropagation(); resume(s)">▶</button>
-          <button class="as-act" *ngIf="isRenamable(s)" title="Rename this session"
-                  (click)="$event.stopPropagation(); startRename(s)">✎</button>
-          <button class="as-act as-danger" title="Delete this session permanently"
-                  (click)="$event.stopPropagation(); remove(s)">✕</button>
-        </span>
-      </div>
       </div>
     </div>
   `,
   styles: [`
-    /* Neutral translucent tint: lifts off a dark terminal, darkens against a light one. */
-    /* No divider of our own: Tabby's split-tab-spanner already draws one on the boundary. */
-    :host { display: block; height: 100%; background: rgba(127, 127, 127, .09); }
-    .as-panel { height: 100%; box-sizing: border-box; overflow-y: auto; overflow-x: hidden;
-                padding: 8px; font-size: 12px; }
-    .as-head { display: flex; justify-content: space-between; align-items: center; }
-    .as-where { opacity: .45; margin-right: auto; margin-left: 6px; }
-    .as-held { opacity: .45; font-style: italic; margin: -4px 0 8px; }
-    .as-cwd { opacity: .6; word-break: break-all; margin: 4px 0 8px; font-family: monospace; }
-    .as-err { color: #e57373; margin-bottom: 4px; white-space: pre-wrap; }
-    .as-hint { opacity: .7; margin-bottom: 8px; }
-    .as-link { color: #8cb4ff; text-decoration: underline; cursor: pointer; }
-    .as-empty { opacity: .5; font-style: italic; }
-    /* Inert as well as dim: acting on a stale row would hit the directory we just left. */
-    .as-stale { opacity: .4; pointer-events: none; }
-    .as-spin { display: inline-block; width: 9px; height: 9px; vertical-align: -1px;
-               border: 2px solid currentColor; border-right-color: transparent;
+    /* Every shade is mixed from the theme's own two colours, so the list follows any scheme, dark or light. */
+    :host { --as-ink: oklch(from var(--theme-bg) clamp(0, (.6 - l) * 1000, 1) 0 0);
+            --as-strong: color-mix(in srgb, var(--theme-fg) 72%, var(--as-ink));
+            --as-dim: color-mix(in srgb, var(--theme-fg) 78%, var(--theme-bg));
+            --as-line: color-mix(in srgb, var(--theme-fg) 20%, transparent);
+            --as-tint: color-mix(in srgb, var(--theme-fg) 7%, var(--theme-bg));
+            --as-field: color-mix(in srgb, var(--theme-fg) 14%, var(--theme-bg));
+            --as-red: #e5534b;
+            display: block; height: 100%; min-height: 0; background: var(--as-tint); color: var(--theme-fg); }
+    .as-panel { height: 100%; display: flex; flex-direction: column; font-size: 13px; line-height: 1.4; user-select: none; }
+    button { background: none; border: 0; padding: 0; margin: 0; color: inherit; font: inherit; cursor: pointer; }
+    button:disabled { cursor: default; opacity: .6; }
+    button:focus-visible, select:focus-visible { outline: 2px solid var(--theme-primary); outline-offset: -1px; }
+    /* The icon is innerHTML, which carries no scope attribute; its svg is sized in em instead. */
+    .as-ic { display: inline-grid; place-items: center; flex: none; font-size: 14px; line-height: 0; }
+    .as-head { flex: none; height: 38px; padding: 0 8px 0 14px; display: flex; align-items: center; gap: 2px; }
+    .as-head.as-drag { -webkit-app-region: drag; }
+    .as-head strong { flex: none; font-weight: 600; font-size: 14px; color: var(--as-strong); }
+    .as-where { margin-left: 6px; color: var(--as-dim); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .as-ib { flex: none; width: 28px; height: 28px; border-radius: 6px; display: grid; place-items: center;
+             color: var(--as-dim); -webkit-app-region: no-drag; }
+    .as-ib .as-ic { font-size: 16px; }
+    .as-head .as-ib:nth-last-child(2) { margin-left: auto; }
+    .as-ib:hover:enabled { background: var(--as-field); color: var(--as-strong); }
+    .as-spin { width: 12px; height: 12px; border: 2px solid currentColor; border-right-color: transparent;
                border-radius: 50%; animation: as-rot .7s linear infinite; }
     @keyframes as-rot { to { transform: rotate(360deg); } }
-    .as-row { position: relative; padding: 6px 4px; margin: 0;
-              border-top: 1px solid rgba(255,255,255,.08); border-radius: 3px; }
-    .as-row:hover { background: rgba(127, 127, 127, .12); }
-    .as-row.as-selected { background: rgba(127, 127, 127, .22);
-                          box-shadow: inset 2px 0 0 rgba(140, 180, 255, .9); }
-    /* Absolute, not display:none->flex — in flow they resize the row on hover and it flickers. */
-    .as-actions { position: absolute; bottom: 5px; right: 4px; display: flex; gap: 6px;
-                  opacity: 0; pointer-events: none; }
-    .as-row:hover .as-actions { opacity: 1; pointer-events: auto; }
-    .as-act { background: none; border: 0; padding: 0 3px; color: inherit;
-              opacity: .55; cursor: pointer; font-size: 12px; line-height: 1; }
-    .as-act:hover { opacity: 1; }
-    .as-act.as-danger:hover { color: #e57373; }
-    .as-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
-    .as-chip { background: rgba(127, 127, 127, .15); border: 0; border-radius: 9px;
-               padding: 2px 8px; color: inherit; opacity: .7; cursor: pointer; font-size: 11px; }
-    .as-chip:hover { opacity: 1; }
-    .as-chip.as-chip-on { background: rgba(140, 180, 255, .3); opacity: 1; }
-    .as-bulk { display: flex; align-items: center; gap: 8px; margin-bottom: 6px;
-               padding: 4px 6px; border-radius: 3px; background: rgba(140, 180, 255, .16); }
-    .as-line1 { display: flex; gap: 6px; align-items: center; }
-    .as-when { font-weight: 600; font-variant-numeric: tabular-nums; }
-    .as-id { opacity: .45; font-family: monospace; }
-    /* Amber, not red: an orphan is stale, not broken, and red is the delete affordance. */
-    .as-store { color: #b39ddb; border: 1px solid rgba(179, 157, 219, .5);
-                border-radius: 3px; padding: 0 3px; font-size: 10px; }
+    .as-cwd { flex: none; padding: 0 14px 10px; display: flex; gap: 6px; align-items: center; color: var(--as-dim); font-size: 12.5px; }
+    .as-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .as-path strong { color: var(--theme-fg); font-weight: 600; }
+    .as-held { flex: none; margin: -6px 14px 10px 34px; color: var(--as-dim); font-style: italic; font-size: 12px; }
+    .as-err { flex: none; margin: 0 14px 6px; color: var(--as-red); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+    .as-hint { flex: none; margin: 0 14px 10px; }
+    .as-link { color: var(--theme-primary); text-decoration: underline; cursor: pointer; }
+    .as-search { flex: none; margin: 0 12px 10px; height: 32px; padding: 0 10px; display: flex; align-items: center; gap: 8px;
+                 border-radius: 7px; background: var(--as-field); color: var(--as-dim); }
+    .as-search:focus-within { box-shadow: 0 0 0 1.5px var(--theme-primary); }
+    .as-search input { flex: 1; min-width: 0; padding: 0; background: none; border: 0; outline: 0; color: var(--as-strong); font: inherit; }
+    .as-search input::placeholder { color: var(--as-dim); opacity: 1; }
+    .as-bar { flex: none; padding: 7px 12px; display: flex; align-items: center; flex-wrap: wrap; gap: 4px;
+              border-top: 1px solid var(--as-line); font-size: 12.5px; }
+    .as-chip { height: 24px; padding: 0 8px; display: flex; align-items: center; gap: 5px; border-radius: 6px;
+               color: var(--as-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .as-chip:hover { background: var(--as-field); }
+    .as-chip.as-chip-on { background: var(--as-field); color: var(--as-strong); }
+    .as-sort { margin-left: auto; height: 24px; padding: 0; background: none; border: 0; border-radius: 6px;
+               color: var(--as-dim); font: inherit; cursor: pointer; }
+    .as-sort:hover { color: var(--as-strong); }
+    .as-sort option { background: var(--theme-bg); color: var(--theme-fg); }
+    .as-bulk { flex: none; padding: 6px 14px; display: flex; align-items: center; gap: 14px; color: var(--as-strong);
+               background: color-mix(in srgb, var(--theme-primary) 22%, transparent); }
+    .as-bulk span { margin-right: auto; }
+    .as-danger { color: var(--as-red); }
+    .as-list { flex: 1; min-height: 0; overflow: hidden auto; border-top: 1px solid var(--as-line); }
+    .as-list::-webkit-scrollbar { width: 8px; }
+    .as-list::-webkit-scrollbar-thumb { background: var(--as-line); border-radius: 4px; }
+    /* Inert as well as dim: acting on a stale row would hit the place we just left. */
+    .as-stale { opacity: .4; pointer-events: none; }
+    .as-empty { padding: 28px 20px; text-align: center; color: var(--as-dim); }
+    .as-card { padding: 10px 12px 10px 14px; border-bottom: 1px solid var(--as-line); cursor: default; }
+    .as-card:hover { background: color-mix(in srgb, var(--theme-fg) 5%, transparent); }
+    .as-card.as-selected { background: color-mix(in srgb, var(--theme-primary) 18%, transparent); }
+    .as-line { height: 22px; display: flex; align-items: center; gap: 6px; }
+    .as-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+                font-weight: 600; font-size: 14px; color: var(--as-strong); }
+    /* The line has a fixed height, so revealing these on hover shortens the title but moves nothing. */
+    .as-actions { display: none; }
+    .as-card:hover:not(.as-open) .as-actions { display: flex; }
+    .as-act { flex: none; width: 24px; height: 22px; display: grid; place-items: center; border-radius: 5px;
+              color: var(--as-dim); font-size: 14px; line-height: 0; }
+    .as-act:hover { background: var(--as-field); color: var(--as-strong); }
+    .as-act.as-danger:hover { color: var(--as-red); }
+    .as-open .as-chevron { transform: rotate(180deg); }
+    .as-rename { flex: 1; min-width: 0; height: 22px; padding: 0 5px; font: inherit; color: var(--as-strong);
+                 background: var(--theme-bg); border: 1px solid var(--theme-primary); border-radius: 4px; outline: 0; }
+    .as-meta { margin-top: 4px; display: flex; align-items: center; gap: 6px; color: var(--as-dim); font-size: 12.5px;
+               white-space: nowrap; overflow: hidden; font-variant-numeric: tabular-nums; }
+    .as-dot::before { content: '·'; margin-right: 6px; opacity: .6; }
+    .as-tag { padding: 0 4px; border: 1px solid var(--as-line); border-radius: 4px; font-size: 11px; line-height: 15px; }
     /* Dimmer for v1/v2: those are copies Kiro left behind, v3 is the live one. */
-    .as-store.as-stale-store { color: #9e9e9e; border-color: rgba(158, 158, 158, .45); }
-    .as-orphan { color: #e0a33e; border: 1px solid rgba(224, 163, 62, .5);
-                 border-radius: 3px; padding: 0 3px; font-size: 10px; }
-    .as-size { margin-left: auto; opacity: .6; }
-    .as-title { margin: 2px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .as-rename { margin: 2px 0; width: 100%; box-sizing: border-box; font: inherit;
-                 color: inherit; background: rgba(0, 0, 0, .25);
-                 border: 1px solid rgba(140, 180, 255, .7); border-radius: 3px; padding: 1px 3px; }
-    .as-meta { opacity: .5; }
+    .as-old { opacity: .7; }
+    /* Amber, not red: an orphan is stale, not broken, and red is the delete affordance. */
+    .as-orphan { color: #c98a1b; border-color: currentColor; }
+    .as-inuse { display: inline-flex; align-items: center; gap: 5px; color: #3fa66a; }
+    .as-inuse::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+    .as-details { margin-top: 9px; padding-top: 9px; border-top: 1px dashed var(--as-line); user-select: text; }
+    .as-note { margin-bottom: 8px; color: var(--as-dim); font-style: italic; overflow-wrap: anywhere; }
+    .as-said { margin-bottom: 8px; }
+    .as-said b { font-size: 12px; font-weight: 600; color: var(--as-dim); }
+    .as-said p { margin: 0; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+    .as-facts { margin-bottom: 10px; color: var(--as-dim); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
+    .as-facts code { padding: 0; background: none; color: inherit; font-size: 11.5px; }
+    .as-buttons { display: flex; gap: 8px; user-select: none; }
+    .as-buttons button { height: 28px; padding: 0 12px; border-radius: 6px; background: var(--as-field); color: var(--as-strong); }
+    .as-buttons .as-primary { background: var(--theme-primary); color: #fff; }
+    .as-buttons .as-danger { margin-left: auto; padding: 0 4px; background: none; color: var(--as-red); }
   `],
 })
-export class SessionListTabComponent extends BaseTabComponent {
-  cwd: string | null = null
+export class SessionListComponent implements OnInit, OnDestroy {
+  /** Set when shown in a split pane: the list then follows its own split, not the active tab. */
+  @Input() pane: BaseTabComponent | null = null
+  @Output() hide = new EventEmitter<void>()
+
+  place: Place = { id: NO_TERMINAL, cwd: null, held: false, session: null }
+  cwdParts: [string, string] = ['', '']
   sessions: AgentSession[] = []
-  /** Rows after the agent filter; kept as a field so the template isn't rebuilding arrays. */
+  /** Rows after filter, search and sort; kept as a field so the template isn't rebuilding arrays. */
   visible: AgentSession[] = []
   agentCounts: { agent: string, count: number }[] = []
   agentFilter: string | null = null
-  /** Which machine asbutler ran on, shown so a wrong host or a hang is never silent. */
-  transport: string | null = null
+  query = ''
+  sort: SortKey = 'updated'
   readonly build = __PLUGIN_BUILD__
+  readonly ago = ago
+  readonly ui: Record<keyof typeof UI_ICONS, SafeHtml>
   selectedIds = new Set<string>()
   /** Row currently being renamed inline, and the title it started from. */
   editingId: string | null = null
   editingTitle = ''
+  /** The expanded card, and what `asbutler show` returned for it. */
+  openId: string | null = null
+  last: LastTurn | null = null
+  lastError: string | null = null
   error: string | null = null
   loading = false
 
-  /** The directory `sessions` was fetched for, so staleness is a fact rather than a guess. */
-  private sessionsCwd: string | null = null
+  /** The place `sessions` was fetched for, so staleness is a fact rather than a guess. */
+  private rowsId: string = NO_TERMINAL
+  /** Rows by place, so going back to a tab shows them at once instead of dimming another tab's. */
+  private known = new Map<string, { sessions: AgentSession[], at: number }>()
+  /** Last turns already read; a session that has moved on gets a new key. */
+  private turns = new Map<string, LastTurn>()
+  /** Last directory each terminal reported; see currentPlace. */
+  private lastCwd = new WeakMap<object, string>()
+  /** Local Windows terminals whose prompt we have read; Tabby's output scrape is ignored for them. */
+  private promptTabs = new WeakSet<object>()
   /** Anchor for shift-click ranges. */
   private anchorId: string | null = null
   private pollTimer: any
-  /** Discards responses from a query the cwd has already moved past. */
+  /** Discards responses from a query the place has already moved past. */
   private generation = 0
-  /** Pixel width inside Tabby's fractional split model; all of it lives in PaneWidth. */
-  private width = new PaneWidth(
-    this,
-    this.el.nativeElement,
-    this.config.store.agentSessions?.width,
-  )
+  private syncStarted = 0
+  private syncApplied = 0
+  /** The terminal being waited for, and since when. */
+  private starting: { session: any, since: number } | null = null
+  private agentIcons = new Map<string, SafeHtml>()
+  private destroyed = new Subject<void>()
+  private readonly onWindowFocus = () => this.zone.run(() => this.sync(true))
 
   constructor(
-    injector: Injector,
+    private app: AppService,
+    private config: ConfigService,
     private el: ElementRef,
     private notifications: NotificationsService,
     private platform: PlatformService,
+    private sanitizer: DomSanitizer,
+    private zone: NgZone,
   ) {
-    super(injector)
-    this.setTitle('Agent Sessions')
+    // Our own constants: Angular's sanitizer would strip the svg.
+    this.ui = Object.fromEntries(Object.entries(UI_ICONS)
+      .map(([name, svg]) => [name, this.sanitizer.bypassSecurityTrustHtml(svg)])) as any
+  }
+
+  ngOnInit(): void {
+    const top = this.pane
+      ? of(this.pane.parent)
+      : this.app.activeTabChange$.pipe(startWith(this.app.activeTab))
+    // Follow whichever terminal has focus, so the list tracks the one you're looking at.
+    top.pipe(
+      switchMap(tab => tab instanceof SplitTabComponent ? tab.focusChanged$.pipe(startWith(null)) : of(null)),
+      // A new terminal has no session until its shell has started.
+      switchMap(() => merge(...this.terminals().map(t => t.sessionChanged$ ?? EMPTY)).pipe(startWith(null))),
+      takeUntil(this.destroyed),
+    ).subscribe(() => this.sync(true))
+    window.addEventListener('focus', this.onWindowFocus)
+    this.pollTimer = setInterval(() => this.sync(), 2000)
+  }
+
+  ngOnDestroy(): void {
+    clearInterval(this.pollTimer)
+    window.removeEventListener('focus', this.onWindowFocus)
+    this.destroyed.next()
   }
 
   isResumable(s: AgentSession): boolean {
@@ -232,15 +390,9 @@ export class SessionListTabComponent extends BaseTabComponent {
     }
     const command = this.resumeCommand(s)
     return command
-      ? `Double-click to run in the terminal beside this list:\n${command}`
+      ? `Double-click to run in the terminal:\n${command}`
       : `asbutler offers no resume command for ${s.agent}`
   }
-
-  /** Set while showing a directory the terminal no longer reports; see focusedCwd. */
-  heldCwd = false
-  private lastCwds = new WeakMap<object, string>()
-  /** Local Windows tabs whose prompt we have read; Tabby's output scrape is ignored for them. */
-  private promptTabs = new WeakSet<object>()
 
   /** Display ids, recomputed with the visible rows so a colliding group gets a longer window. */
   private short = new Map<string, string>()
@@ -250,25 +402,26 @@ export class SessionListTabComponent extends BaseTabComponent {
   }
 
   /** The split matters: 554 messages can be 59 things you said. Absent parts are omitted. */
-  yoursSuffix(s: AgentSession): string {
-    const b = s.breakdown
-    if (!b) {
-      return ''
-    }
-    const parts = [['user', b.user], ['agent', b.agent]] as const
-    const shown = parts.filter(([, n]) => n !== undefined).map(([k, n]) => `${k}:${n}`)
-    return shown.length ? ` (${shown.join(' ')})` : ''
+  breakdown(s: AgentSession): string {
+    const b = s.breakdown ?? {}
+    return [
+      ['you', b.user], ['agent', b.agent], ['tool calls', b.toolCalls], ['thinking', b.thinking],
+    ].filter(([, n]) => n !== undefined).map(([label, n]) => `${label} ${n}`).join(' · ')
   }
 
-  breakdownHint(s: AgentSession): string {
-    const b = s.breakdown
-    if (!b) {
-      return ''
+  agentIcon(agent: string): SafeHtml {
+    if (!this.agentIcons.has(agent)) {
+      this.agentIcons.set(agent, this.sanitizer.bypassSecurityTrustHtml(AGENT_ICONS[agent] ?? OTHER_AGENT_ICON))
     }
-    const parts = [
-      ['you', b.user], ['agent', b.agent], ['tool calls', b.toolCalls], ['thinking', b.thinking],
-    ].filter(([, n]) => n !== undefined)
-    return parts.map(([label, n]) => `${label} ${n}`).join(' · ')
+    return this.agentIcons.get(agent)!
+  }
+
+  agentName(agent: string): string {
+    return agent.replace(/ Code$/, '')
+  }
+
+  trackRow(_: number, s: AgentSession): string {
+    return rowKey(s)
   }
 
   storeHint(s: AgentSession): string {
@@ -291,9 +444,9 @@ export class SessionListTabComponent extends BaseTabComponent {
     return s.store !== 'v1'
   }
 
-  /** Rows on screen belong to a directory we have already left, so they must not be acted on. */
+  /** Rows on screen belong to a place we have already left, so they must not be acted on. */
   get stale(): boolean {
-    return this.cwd !== this.sessionsCwd
+    return this.place.id !== this.rowsId
   }
 
   /** Plain click replaces the selection; cmd/ctrl toggles one; shift extends from the anchor. */
@@ -321,19 +474,26 @@ export class SessionListTabComponent extends BaseTabComponent {
     this.anchorId = null
   }
 
+  // Each of these clears the selection: one kept across a filter change would let Delete hit hidden rows.
   setAgentFilter(agent: string | null): void {
     this.agentFilter = agent
-    // Clear first: a selection kept across a filter change would let Delete hit hidden rows.
     this.clearSelection()
+    this.applyFilter()
+  }
+
+  setQuery(query: string): void {
+    this.query = query
+    this.clearSelection()
+    this.applyFilter()
+  }
+
+  setSort(sort: string): void {
+    this.sort = sort as SortKey
     this.applyFilter()
   }
 
   /** Recomputed on data or filter change, so the template reads a stable array. */
   private applyFilter(): void {
-    this.visible = this.agentFilter
-      ? this.sessions.filter(s => s.agent === this.agentFilter)
-      : this.sessions
-    this.short = shortIds(this.visible.map(s => s.id))
     const counts = new Map<string, number>()
     for (const s of this.sessions) {
       counts.set(s.agent, (counts.get(s.agent) ?? 0) + 1)
@@ -342,7 +502,38 @@ export class SessionListTabComponent extends BaseTabComponent {
     // A filter whose agent no longer has rows would hide everything with no way back.
     if (this.agentFilter && !counts.has(this.agentFilter)) {
       this.agentFilter = null
-      this.visible = this.sessions
+    }
+    const query = this.query.trim().toLowerCase()
+    this.visible = sortSessions(this.sessions.filter(s =>
+      (!this.agentFilter || s.agent === this.agentFilter) &&
+      (!query || `${s.title} ${s.id}`.toLowerCase().includes(query))), this.sort)
+    this.short = shortIds(this.visible.map(s => s.id))
+  }
+
+  /** Reads one file, so only the card being opened pays for it. */
+  async toggleDetails(s: AgentSession): Promise<void> {
+    const id = this.key(s)
+    this.last = null
+    this.lastError = null
+    this.openId = this.openId === id ? null : id
+    if (!this.openId) {
+      return
+    }
+    const turn = `${this.rowsId}\u0000${id}\u0000${s.modifiedAt}`
+    if (this.turns.has(turn)) {
+      this.last = this.turns.get(turn)!
+      return
+    }
+    try {
+      const last = await showLastTurn(await this.currentRunner(), s)
+      this.turns.set(turn, last)
+      if (this.openId === id) {
+        this.last = last
+      }
+    } catch (e: any) {
+      if (this.openId === id) {
+        this.lastError = `Could not read the last turn: ${e.message ?? String(e)}`
+      }
     }
   }
 
@@ -372,7 +563,7 @@ export class SessionListTabComponent extends BaseTabComponent {
       return
     }
     try {
-      const runner = await this.runnerFor(this.focusedSibling()?.session)
+      const runner = await this.currentRunner()
       await renameSession(runner, s, title)
       // Patch in place rather than re-querying; a directory scan costs a subprocess.
       s.title = title
@@ -399,6 +590,9 @@ export class SessionListTabComponent extends BaseTabComponent {
       return
     }
 
+    // Taken before the dialog: the active tab, and with it the machine, can change while it is open.
+    const rowsId = this.rowsId
+    const runner = await this.currentRunner()
     const { response } = await this.platform.showMessageBox({
       type: 'warning',
       message: doomed.length === 1
@@ -414,16 +608,13 @@ export class SessionListTabComponent extends BaseTabComponent {
     }
 
     try {
-      // Same transport as the listing, or a remote row's delete would run here instead.
-      const runner = await this.runnerFor(this.focusedSibling()?.session)
       let results = await asbutlerRemove(runner, doomed)
       results = await this.confirmAllWithId(runner, doomed, results)
       // Match on id: asbutler's result rows carry the id, and the store came from our call.
       const gone = new Set(results.filter(r => r.deleted).map(r => r.id))
-      const removed = this.sessions.filter(s => gone.has(s.id) && doomed.includes(s))
-      this.sessions = this.sessions.filter(s => !removed.includes(s))
+      const removed = doomed.filter(s => gone.has(s.id))
       removed.forEach(s => this.selectedIds.delete(this.key(s)))
-      this.applyFilter()
+      this.dropRows(rowsId, removed)
 
       const failed = results.filter(r => !r.deleted)
       if (failed.length) {
@@ -482,7 +673,7 @@ export class SessionListTabComponent extends BaseTabComponent {
     return [...lines, '', 'This cannot be undone.'].join('\n')
   }
 
-  /** Types into the adjacent terminal, never spawns — ADR-0001 D7. */
+  /** Types into the current terminal, never spawns — ADR-0001 D7. */
   async resume(s: AgentSession): Promise<void> {
     const command = this.resumeCommand(s)
     if (s.locked || !command) {
@@ -490,10 +681,10 @@ export class SessionListTabComponent extends BaseTabComponent {
       return
     }
 
-    const tab = this.focusedSibling()
+    const tab = this.terminals().find(t => t.session?.supportsWorkingDirectory?.())
     const session = tab?.session
     if (!session) {
-      this.notifications.error('No local terminal beside this list to run it in')
+      this.notifications.error('No terminal in this tab to run it in')
       return
     }
 
@@ -510,6 +701,8 @@ export class SessionListTabComponent extends BaseTabComponent {
     } else {
       session.write(Buffer.from(command + '\r'))
     }
+    // The click took the keyboard; the agent about to start needs it.
+    tab.frontend?.focus?.()
   }
 
   /** asbutler owns the per-agent syntax and store disambiguation; we only quote it. asbutler#5 */
@@ -521,86 +714,110 @@ export class SessionListTabComponent extends BaseTabComponent {
     return this.config.store.agentSessions?.binary || 'asbutler'
   }
 
-  /** Kept out of the template: prose with apostrophes needs double escaping through the TS literal. */
   /** preventDefault, or Electron navigates the app window away from Tabby itself. */
   openReleases(event: Event): void {
     event.preventDefault()
     this.platform.openExternal('https://github.com/aleck31/agent-session-butler/releases')
   }
 
-  get emptyMessage(): string {
-    return this.cwd
-      ? 'No sessions for this directory'
-      : 'This terminal reports no working directory'
+  /** Which machine asbutler runs on, shown so a wrong host or a hang is never silent. */
+  get transport(): string | null {
+    const { cwd, session } = this.place
+    return cwd && session?.ssh ? `on ${session.ssh.profile?.options?.host ?? 'the remote host'}` : null
   }
 
-  ngOnInit(): void {
-    // Follow whichever pane has focus, so the list tracks the terminal you're looking at.
-    const parent = this.parent
-    if (parent instanceof SplitTabComponent) {
-      this.subscribeUntilDestroyed(parent.focusChanged$, () => this.syncCwd())
-      // A drag re-pins to the width it settled on, rather than reverting to proportional.
-      this.subscribeUntilDestroyed(parent.splitAdjusted$, () => this.width.adopt())
+  /** Kept out of the template: prose with apostrophes needs double escaping through the TS literal. */
+  get noCwdMessage(): string {
+    switch (this.place.id) {
+      case NO_TERMINAL: return 'No terminal in this tab'
+      case STARTING: return 'Waiting for the terminal…'
+      default: return 'This terminal reports no working directory'
     }
-    this.width.attach()
-    this.syncCwd()
-    this.pollTimer = setInterval(() => this.syncCwd(), 2000)
   }
 
-  ngOnDestroy(): void {
-    clearInterval(this.pollTimer)
-    this.width.detach()
-    super.ngOnDestroy()
+  get emptyMessage(): string {
+    if (this.sessions.length) {
+      return 'No session matches'
+    }
+    return this.place.cwd ? 'No sessions for this directory' : ''
   }
 
   refresh(): void {
-    this.load(this.cwd)
+    this.load()
   }
 
-  /** Only re-queries when the directory actually changed — each call costs a scan. */
-  private async syncCwd(): Promise<void> {
-    const next = await this.focusedCwd()
-    if (next === this.cwd) {
+  /** Only re-queries when the place changed, or on `returning` to it with rows gone old: each call costs a scan. */
+  private async sync(returning = false): Promise<void> {
+    const run = ++this.syncStarted
+    const next = await this.currentPlace()
+    // Reads overlap when tabs switch quickly; an older one must not undo a newer one.
+    if (run < this.syncApplied) {
       return
     }
-    this.cwd = next
-    // A selection belongs to the directory it was made in; a plain refresh keeps it.
-    this.clearSelection()
-    this.load(next)
+    this.syncApplied = run
+
+    if (next.id === NO_DIRECTORY) {
+      if (this.starting?.session !== next.session) {
+        this.starting = { session: next.session, since: Date.now() }
+      }
+      if (Date.now() - this.starting.since < START_MS) {
+        next.id = STARTING
+        setTimeout(() => this.sync(), 250)
+      }
+    }
+
+    const moved = next.id !== this.place.id
+    this.place = next
+    if (moved) {
+      this.cwdParts = next.cwd ? splitCwd(next.cwd, next.session?.ssh ? '' : homedir()) : ['', '']
+      // These belong to the directory they were made in; a plain refresh keeps them.
+      this.clearSelection()
+      this.cancelRename()
+      this.openId = null
+      this.query = ''
+      this.error = null
+      // Whatever is in flight answers for the place just left.
+      this.generation++
+      this.loading = false
+    }
+    if (next.id === NO_TERMINAL || next.id === STARTING) {
+      // On a Settings tab, say, the rows stay, inert, ready for the way back.
+      return
+    }
+    if (next.id === NO_DIRECTORY) {
+      this.showRows(next.id, [])
+      return
+    }
+
+    const known = this.known.get(next.id)
+    if (moved && known) {
+      this.showRows(next.id, known.sessions)
+    }
+    if (moved ? !known || Date.now() - known.at > FRESH_MS : returning && known && Date.now() - known.at > FRESH_MS) {
+      this.load()
+    }
   }
 
-  private async load(cwd: string | null): Promise<void> {
+  private async load(): Promise<void> {
+    const { id, cwd, session } = this.place
+    if (!cwd) {
+      return
+    }
     const generation = ++this.generation
     this.error = null
-    if (!cwd) {
-      this.sessions = []
-      this.sessionsCwd = cwd
-      this.transport = null
-      this.applyFilter()
-      this.loading = false
-      return
-    }
-
     this.loading = true
     try {
-      const runner = await this.runnerFor(this.focusedSibling()?.session)
-      this.transport = runner.remote ? `on ${runner.where}` : null
-      const sessions = await listSessions(runner, cwd)
-      if (generation !== this.generation) {
-        return
+      const sessions = await listSessions(await this.runnerFor(session), cwd)
+      this.known.set(id, { sessions, at: Date.now() })
+      if (generation === this.generation) {
+        this.showRows(id, sessions)
       }
-      // Parse, don't string-compare: modifiedAt carries a numeric offset, so lexical order breaks across offsets.
-      this.sessions = sessions.sort((a, b) => Date.parse(b.modifiedAt) - Date.parse(a.modifiedAt))
-      this.sessionsCwd = cwd
-      this.applyFilter()
     } catch (e: any) {
-      if (generation !== this.generation) {
-        return
+      if (generation === this.generation) {
+        this.error = e.message ?? String(e)
+        this.known.delete(id)
+        this.showRows(id, [])
       }
-      this.error = e.message ?? String(e)
-      this.sessions = []
-      this.sessionsCwd = cwd
-      this.applyFilter()
     } finally {
       if (generation === this.generation) {
         this.loading = false
@@ -608,22 +825,37 @@ export class SessionListTabComponent extends BaseTabComponent {
     }
   }
 
-  /** The focused sibling first, else any sibling — never this pane itself. */
-  private siblingCandidates(): any[] {
-    const parent = this.parent
-    if (!(parent instanceof SplitTabComponent)) {
-      return []
-    }
-    const focused = parent.getFocusedTab()
-    return focused && focused !== (this as any)
-      ? [focused]
-      : parent.getAllTabs().filter(t => t !== (this as any))
+  private showRows(id: string, sessions: AgentSession[]): void {
+    this.rowsId = id
+    this.sessions = sessions
+    this.applyFilter()
   }
 
-  /** The terminal this list is tracking, and where a resume gets typed. */
-  private focusedSibling(): any {
-    return this.siblingCandidates()
-      .find(t => t.session?.supportsWorkingDirectory?.()) ?? null
+  /** Takes deleted rows out of the place they were deleted from, on screen or not. */
+  private dropRows(id: string, removed: AgentSession[]): void {
+    const known = this.known.get(id)
+    if (known) {
+      known.sessions = known.sessions.filter(s => !removed.includes(s))
+    }
+    if (id === this.rowsId) {
+      this.showRows(id, this.sessions.filter(s => !removed.includes(s)))
+    }
+  }
+
+  /** The focused terminal, else any other in the tab — never the pane this list may sit in. */
+  private terminals(): any[] {
+    const top: any = this.pane ? this.pane.parent : this.app.activeTab
+    if (!(top instanceof SplitTabComponent)) {
+      return top ? [top] : []
+    }
+    const focused = top.getFocusedTab()
+    return focused && focused !== this.pane
+      ? [focused]
+      : top.getAllTabs().filter(t => t !== this.pane)
+  }
+
+  private currentRunner(): Promise<Runner> {
+    return this.runnerFor(this.place.session)
   }
 
   /**
@@ -649,36 +881,40 @@ export class SessionListTabComponent extends BaseTabComponent {
   }
 
   /**
-   * cwd of the focused sibling, or the last one *that same terminal* reported. Windows has no
+   * The focused terminal's directory, or the last one *that same terminal* reported. Windows has no
    * reliable cwd API: Tabby scrapes all output, so an agent printing a path moves it. A local
-   * Windows tab is therefore read from its prompt line; once a tab has shown a prompt, Tabby's
-   * guess is never used for it. Held per tab, never across tabs — inheriting another pane's
+   * Windows terminal is therefore read from its prompt line; once it has shown a prompt, Tabby's
+   * guess is never used for it. Held per terminal, never across them — inheriting another one's
    * directory would be a confident wrong answer (ADR-0001 D5).
    */
-  private async focusedCwd(): Promise<string | null> {
-    for (const tab of this.siblingCandidates()) {
+  private async currentPlace(): Promise<Place> {
+    const none: Place = { id: NO_TERMINAL, cwd: null, held: false, session: null }
+    for (const tab of this.terminals()) {
       const session = tab.session
-      if (!session?.supportsWorkingDirectory?.()) {
+      // Every terminal has it, session or not; a Settings tab does not.
+      if (tab.sessionChanged$) {
+        none.id = NO_DIRECTORY
+        none.session = session
+      }
+      if (!session) {
+        continue
+      }
+      if (!session.supportsWorkingDirectory?.()) {
         continue
       }
       const fromPrompt = IS_WINDOWS && !sshClient(session) ? promptCwd(cursorLine(tab)) : null
       if (fromPrompt) {
         this.promptTabs.add(tab)
       }
-      const cwd = fromPrompt ?? (this.promptTabs.has(tab) ? null : await session.getWorkingDirectory())
-      if (cwd && isTrustedCwd(cwd)) {
-        this.lastCwds.set(tab, cwd)
-        this.heldCwd = false
-        return cwd
-      }
-      const held = this.lastCwds.get(tab)
-      if (held) {
-        this.heldCwd = true
-        return held
+      const guess = fromPrompt ?? (this.promptTabs.has(tab) ? null : await session.getWorkingDirectory())
+      const reported = guess && isTrustedCwd(guess) ? guess : null
+      const cwd = reported ?? this.lastCwd.get(tab)
+      if (cwd) {
+        this.lastCwd.set(tab, cwd)
+        return { id: placeKey(cwd, session.ssh ? session.ssh.profile ?? {} : undefined), cwd, held: !reported, session }
       }
     }
-    this.heldCwd = false
-    return null
+    return none
   }
 }
 

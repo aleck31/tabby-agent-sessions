@@ -1,27 +1,32 @@
 # tabby-agent-sessions
 
-Feasibility skeleton: a Tabby side pane listing AI agent sessions for the focused terminal's working directory, backed by [`asbutler`](https://github.com/aleck31/agent-session-butler).
+A sidebar for Tabby listing the AI agent sessions of the current terminal's working directory, backed by [`asbutler`](https://github.com/aleck31/agent-session-butler).
+
+The **Agent Sessions** button in Tabby's toolbar shows or hides it. It stays beside every tab, follows whichever terminal you're in, comes back open after a restart, and keeps the width you drag it to.
+
+## Using it
+
+- **Cards** show the title, agent, message count and last update. Hover for exact figures, or `⌄` to read the last turn (what you asked, and the agent's final reply) with the session's id, size and date
+- **Search** matches titles and ids; the agent icons filter; sort by last updated, most messages or size
+- A click selects a card; **double-click** (or `▷`) types its resume command, e.g. `claude --resume <id>`, into the current terminal. Refused while a running agent holds the session (`in use`), when asbutler has no resume command for that agent, and while the terminal is running something
+- `✎` renames in place: Enter saves, Escape cancels
+- The bin deletes, after a confirm dialog. **Permanent**: asbutler removes the session itself
+- Cmd/Ctrl-click and Shift-click select several cards, to delete them together; ones in use are skipped
+- **SSH terminals work too**: asbutler runs on the remote host over Tabby's own connection, with no second login, and the header names the host. If it isn't installed there, the sidebar says so and links to the [releases](https://github.com/aleck31/agent-session-butler/releases)
+- Kiro keeps sessions in three stores and copies one forward when a newer engine opens it, so its cards are tagged `v1`/`v2`/`v3`. A session whose directory no longer exists is tagged `orphan`
+- On a tab without a terminal, such as Settings, the last list stays dimmed and can't be acted on
+
+The list is read when the directory changes, and again on coming back to a tab or to Tabby after 30 seconds; the refresh button reads it at once.
 
 ## How it works
 
-Tabby has no sidebar extension point (verified against `builtin-plugins/*/typings` — zero `sidebar`/`sidePanel` hits). The supported equivalent is a split pane holding our own tab:
-
-- `ToolbarButtonProvider` adds a toolbar button that toggles the pane
-- the button splits the active `SplitTabComponent` and inserts `SessionListTabComponent` on the right (`addTab(panel, relative, 'r')`) — terminals leave more slack on that side
-- the pane follows the focused sibling via `SplitTabComponent.focusChanged$`, reading `session.getWorkingDirectory()`
-- session data comes from `asbutler list --path <cwd>` (JSON) — parsing is *not* reimplemented here, so adding an agent in Go surfaces it in Tabby for free
-- **SSH terminals work too**: asbutler is run on the remote host over Tabby's existing authenticated connection, so no second login. If it isn't installed there, the pane says so and links to the [asbutler releases](https://github.com/aleck31/agent-session-butler/releases), instead of showing an empty list
-- a click selects a row; **double-click** (or the hover `▶`) types the row's resume command — supplied by asbutler, e.g. `claude --resume <id>`, `codex resume <id>` — into the adjacent terminal. Refused for a `locked` session, when asbutler offers no resume for that agent, and while that terminal is running something
-- the hover `✎` renames a session via `asbutler rename`, editing the title in place — Enter commits, Escape cancels. Untitled sessions start from an empty box rather than asbutler's `(untitled · …)` placeholder
-- the hover `✕` deletes via `asbutler rm`, behind a native confirm dialog that defaults to Cancel. **Permanent** — asbutler unlinks the file and the JSON exposes no path for the plugin to trash it instead
-- cmd/ctrl-click toggles rows and shift-click extends a range; with two or more selected, a Delete bar removes them in one `asbutler rm` call, skipping any held by a running agent
-- Kiro keeps sessions in three stores and opening one in a newer engine copies it forward, so rows are badged `v1`/`v2`/`v3` — dimmed for the stale copies — and keyed by id *and* store. The resume command comes from asbutler per row; delete and rename pass `--store`, since asbutler refuses an ambiguous id rather than picking one
-- agent chips filter the rows already fetched, so switching filters costs nothing; sessions whose directory no longer exists are badged `orphan`
-- while a directory switch is in flight the previous rows are dimmed and inert, so an action can't land on the directory you just left
+- Tabby has no sidebar API, so the plugin adds one element to the row Tabby's window is laid out in. If a Tabby release has no such row, the button opens the same list in a split pane instead
+- The directory comes from the focused terminal (`session.getWorkingDirectory()`), polled every 2s because Tabby emits no event for a `cd`
+- Sessions come from `asbutler list --path <cwd>` as JSON; nothing is parsed here, so an agent added to asbutler appears in Tabby by itself
 
 ## Requirements
 
-`asbutler` **>= 0.8.7** ([releases](https://github.com/aleck31/agent-session-butler/releases)), installed on whichever machine the terminal is on — this one for local shells, the remote host for SSH. The pane queries only the terminal's directory (`--path`): ~0.3s once asbutler's enrich cache is warm, longer the first time a large directory is read.
+`asbutler` **>= 0.8.7** ([releases](https://github.com/aleck31/agent-session-butler/releases)), installed on whichever machine the terminal is on — this one for local shells, the remote host for SSH. The sidebar queries only the terminal's directory (`--path`): ~0.3s once asbutler's enrich cache is warm, longer the first time a large directory is read.
 
 The binary is resolved by searching your login shell's `PATH` first — a GUI-launched Electron app only inherits `/usr/bin:/bin:/usr/sbin:/sbin` from launchd, so Tabby's own `PATH` doesn't find `~/.local/bin` — then `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`. On Windows it searches `%USERPROFILE%\.local\bin` and `%LOCALAPPDATA%\Programs` plus the system and user `%PATH%`, honouring `PATHEXT`. Override if it lives elsewhere:
 
@@ -52,8 +57,7 @@ Restart Tabby to load a rebuilt bundle — it reads plugins once at startup.
 ## Known gaps
 
 - delete is permanent, and can't be made recoverable here — asbutler unlinks the file and the JSON row exposes no path, which also rules out reveal-in-Finder entirely
-- no `TabRecoveryProvider`, so the pane doesn't survive a restart (and `recoverTabs` is off in this config anyway)
-- **on Windows there is no cwd to query** — PowerShell doesn't move its process cwd on `cd` — and Tabby's fallback scrapes *all* terminal output for anything path-like, so an agent printing a path moves it. The pane instead reads the directory from the PowerShell (`PS E:\Toys>`) or cmd (`E:\Toys>`) prompt under the cursor, and while an agent owns the screen it holds that terminal's last prompt directory and says so. A custom prompt (oh-my-posh, starship) isn't recognised and falls back to Tabby's scrape; to fix that, have your prompt report the directory — Tabby prefers a reported cwd over everything else. Append to your `$PROFILE` (`notepad $PROFILE`), since running it in a session only lasts that session:
+- **on Windows there is no cwd to query** — PowerShell doesn't move its process cwd on `cd` — and Tabby's fallback scrapes *all* terminal output for anything path-like, so an agent printing a path moves it. The sidebar instead reads the directory from the PowerShell (`PS E:\Toys>`) or cmd (`E:\Toys>`) prompt under the cursor, and while an agent owns the screen it holds that terminal's last prompt directory and says so. A custom prompt (oh-my-posh, starship) isn't recognised and falls back to Tabby's scrape; to fix that, have your prompt report the directory — Tabby prefers a reported cwd over everything else. Append to your `$PROFILE` (`notepad $PROFILE`), since running it in a session only lasts that session:
 
   ```powershell
   function prompt { "$([char]27)]1337;CurrentDir=$($PWD.Path)$([char]7)PS $($PWD.Path)> " }
@@ -61,8 +65,8 @@ Restart Tabby to load a rebuilt bundle — it reads plugins once at startup.
 
   Note it's iTerm2's OSC 1337 `CurrentDir=`; Tabby does not read the more widely documented OSC 7.
 
-- switching directory costs a fresh `asbutler` subprocess (~0.3s warm); the pane dims the previous rows meanwhile rather than caching other directories
+- switching directory costs a fresh `asbutler` subprocess (~0.3s warm); the previous rows are dimmed meanwhile. Directories already visited show at once
 
-Managing sessions across directories is deliberately not here — that's what `asbutler webui` is for. This pane only ever deals with the focused terminal's directory.
+Managing sessions across directories is deliberately not here — that's what `asbutler webui` is for. The sidebar only ever deals with the current terminal's directory.
 
 Note the 2s cwd poll is **not** a gap: `focusChanged$` alone misses a plain `cd`, which Tabby emits no event for. Removing it leaves the directory silently stale.
