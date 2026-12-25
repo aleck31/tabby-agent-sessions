@@ -6,7 +6,7 @@ The **Agent Sessions** button in Tabby's toolbar shows or hides it. It stays bes
 
 ## Using it
 
-- **Cards** show the title, agent, message count and last update. Hover for exact figures, or `⌄` to read the last turn (what you asked, and the agent's final reply) with the session's id, size and date
+- **Cards** show the title, agent, message count and last update, plus the model of the last reply and the number of subagents where the agent records them. Hover for exact figures, or `⌄` to read the last turn (what you asked, and the agent's final reply) with the session's id, size and date
 - **Search** matches titles and ids; the agent icons filter; sort by last updated, most messages or size
 - A click selects a card; **double-click** (or `▷`) types its resume command, e.g. `claude --resume <id>`, into the current terminal. Refused while a running agent holds the session (`in use`), when asbutler has no resume command for that agent, and while the terminal is running something
 - `✎` renames in place: Enter saves, Escape cancels
@@ -26,7 +26,7 @@ The list is read when the directory changes, and again on coming back to a tab o
 
 ## Requirements
 
-`asbutler` **>= 0.8.7** ([releases](https://github.com/aleck31/agent-session-butler/releases)), installed on whichever machine the terminal is on — this one for local shells, the remote host for SSH. The sidebar queries only the terminal's directory (`--path`): ~0.3s once asbutler's enrich cache is warm, longer the first time a large directory is read.
+`asbutler` **>= 0.8.7** ([releases](https://github.com/aleck31/agent-session-butler/releases); >= 0.9.0 for the model and subagent count), installed on whichever machine the terminal is on — this one for local shells, the remote host for SSH. The sidebar queries only the terminal's directory (`--path`): ~0.3s once asbutler's enrich cache is warm, longer the first time a large directory is read.
 
 The binary is resolved by searching your login shell's `PATH` first — a GUI-launched Electron app only inherits `/usr/bin:/bin:/usr/sbin:/sbin` from launchd, so Tabby's own `PATH` doesn't find `~/.local/bin` — then `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`. On Windows it searches `%USERPROFILE%\.local\bin` and `%LOCALAPPDATA%\Programs` plus the system and user `%PATH%`, honouring `PATHEXT`. Override if it lives elsewhere:
 

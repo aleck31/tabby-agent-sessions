@@ -109,6 +109,10 @@ export interface AgentSession {
   resume?: string[]
   /** `messageCount` split up; a part the agent does not record is absent, not 0. */
   breakdown?: { user?: number, agent?: number, toolCalls?: number, thinking?: number }
+  /** Model of the last reply, spelled as the agent spells it; absent when not recorded. asbutler#11 */
+  model?: string
+  /** Subagent sessions this one spawned; absent for agents that don't record them. asbutler#11 */
+  subagents?: number
 }
 
 export interface RemoveResult {
@@ -486,6 +490,11 @@ export function ago(iso: string, now = Date.now()): string {
   const units: [number, string][] = [[525600, 'y'], [43200, 'mo'], [1440, 'd'], [60, 'h'], [1, 'm']]
   const [size, unit] = units.find(([n]) => minutes >= n)!
   return `${Math.floor(minutes / size)}${unit} ago`
+}
+
+/** Without the vendor, which the agent's icon already tells: `openai.gpt-6` and `claude-opus-5-5` lead with it. */
+export function shortModel(model: string): string {
+  return model.replace(/^(?:[a-z]+\.)*(?:claude-)?(?=.)/, '')
 }
 
 export type SortKey = 'updated' | 'messages' | 'size'

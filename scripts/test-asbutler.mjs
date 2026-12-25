@@ -319,6 +319,11 @@ await check('sortSessions orders by instant across offsets', () => {
   assert.deepStrictEqual(asb.sortSessions(rows, 'messages').map(r => r.id), ['old', 'new'])
 })
 
+await check('shortModel drops only the vendor', () => {
+  const short = ['claude-opus-5-5', 'openai.gpt-6.2-astra', 'us.anthropic.claude-opus-5-5', 'gpt-5.5', 'auto'].map(asb.shortModel)
+  assert.deepStrictEqual(short, ['opus-5-5', 'gpt-6.2-astra', 'opus-5-5', 'gpt-5.5', 'auto'])
+})
+
 await check('ago and splitCwd read as the card shows them', () => {
   const now = Date.parse('2026-12-25T12:00:00Z')
   const at = ms => asb.ago(new Date(now - ms).toISOString(), now)

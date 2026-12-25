@@ -33,6 +33,7 @@ import {
   promptCwd,
   rowKey,
   shortIds,
+  shortModel,
   showLastTurn,
   sortSessions,
   splitCwd,
@@ -173,6 +174,8 @@ interface Place {
             <span class="as-inuse" *ngIf="s.locked" title="Held by a running agent">in use</span>
             <span class="as-dot" [title]="breakdown(s)">{{ s.messageCount }} msgs</span>
             <span class="as-dot" [title]="s.modifiedAt | date: 'yyyy-MM-dd HH:mm'">{{ ago(s.modifiedAt) }}</span>
+            <span class="as-dot" *ngIf="s.subagents">{{ s.subagents }} subagent{{ s.subagents > 1 ? 's' : '' }}</span>
+            <span class="as-dot as-model" *ngIf="s.model" [title]="s.model">{{ shortModel(s.model) }}</span>
           </div>
           <!-- Double-clicking a word here selects it instead of resuming. -->
           <div class="as-details" *ngIf="openId === key(s)" (dblclick)="$event.stopPropagation()">
@@ -274,7 +277,10 @@ interface Place {
                  background: var(--theme-bg); border: 1px solid var(--theme-primary); border-radius: 4px; outline: 0; }
     .as-meta { margin-top: 4px; display: flex; align-items: center; gap: 6px; color: var(--as-dim); font-size: 12.5px;
                white-space: nowrap; overflow: hidden; font-variant-numeric: tabular-nums; }
+    .as-meta > :not(.as-model) { flex: none; }
     .as-dot::before { content: '·'; margin-right: 6px; opacity: .6; }
+    /* Last and clippable, so a narrow sidebar loses the model's tail before anything else. */
+    .as-model { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
     .as-tag { padding: 0 4px; border: 1px solid var(--as-line); border-radius: 4px; font-size: 11px; line-height: 15px; }
     /* Dimmer for v1/v2: those are copies Kiro left behind, v3 is the live one. */
     .as-old { opacity: .7; }
@@ -311,6 +317,7 @@ export class SessionListComponent implements OnInit, OnDestroy {
   sort: SortKey = 'updated'
   readonly build = __PLUGIN_BUILD__
   readonly ago = ago
+  readonly shortModel = shortModel
   readonly ui: Record<keyof typeof UI_ICONS, SafeHtml>
   selectedIds = new Set<string>()
   /** Rows being deleted; an agent's own CLI can take seconds. */
