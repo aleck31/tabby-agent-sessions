@@ -356,6 +356,9 @@ await check('the running session is named by its resume command, its title, or o
   assert.strictEqual(runs(agentsAfter(`7577;pid=1:time=1:argv=${argv(['kiro-cli', '--resume-id', 'k1'])}:mac=0`)), 'k1')
   assert.strictEqual(runs(agentsAfter('7501;state=idle:app=claude-code', '0;✳ 主力 开发')), 'c1')
   assert.strictEqual(runs(agentsAfter('7501;state=idle:app=codex', '0;Fix it | my-project')), 'x1')
+  const kiro = agentsAfter('7501;state=working:app=kiro-cli', '0;◐ kiro: Same')
+  assert.strictEqual(runs(kiro), 'k1')
+  assert.strictEqual(kiro.apply('0;◓ kiro: Same'), null, 'a spinner is not a new title')
   const long = 'Find out how the terminal title is cut when a thread name runs past eighty characters'
   rows.push({ id: 'x2', agent: 'Codex', store: '', title: long.slice(0, 80) + '…' })
   assert.strictEqual(runs(agentsAfter('7501;state=idle:app=codex', `0;${long.slice(0, 45)}... | my-project`)), 'x2')

@@ -81,12 +81,13 @@ export class TerminalAgents {
       case '7577':
         return this.resumable(body)
       case '0':
-      case '2':
-        if (body === this.title) {
-          return null
-        }
-        this.title = body
-        return this.running ? 'changed' : null
+      case '2': {
+        // Kiro turns a spinner in front of its title several times a second; that is not news.
+        const title = body.replace(/^[^\p{L}\p{N}"'([/~]+\s/u, '').trim()
+        const same = title === this.title
+        this.title = title
+        return this.running && !same ? 'changed' : null
+      }
       // A shell draws its prompt: whatever ran here has ended.
       case '133':
       case '633':
@@ -147,8 +148,8 @@ export class TerminalAgents {
   }
 
   /**
-   * The row this terminal runs, or null when that is not certain. Claude Code sends no 7577, but
-   * its terminal title is the session's title, as is one part of Codex's.
+   * The row this terminal runs, or null when that is not certain. Claude Code and Kiro's v2 engine send no
+   * 7577, but their terminal title is the session's title, as is one part of Codex's.
    */
   session(rows: AgentSession[], key: (s: AgentSession) => string): AgentSession | null {
     if (!this.running) {
@@ -159,8 +160,8 @@ export class TerminalAgents {
       return named[0]
     }
     const agent = this.agent
-    const title = this.title.replace(/^[^\p{L}\p{N}"'([/]+\s/u, '').trim()
-    const parts = agent === 'Codex' ? title.split(' | ') : [title]
+    const parts = agent === 'Codex' ? this.title.split(' | ')
+      : [agent === 'Kiro' ? this.title.replace(/^kiro: /, '') : this.title]
     const titled = rows.filter(s => s.agent === agent && parts.some(part => sameTitle(s.title, part)))
     if (titled.length === 1) {
       return titled[0]
