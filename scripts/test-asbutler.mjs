@@ -324,6 +324,10 @@ await check('shortModel drops only the vendor', () => {
   assert.deepStrictEqual(short, ['opus-5-5', 'gpt-6.2-astra', 'opus-5-5', 'gpt-5.5', 'auto'])
 })
 
+await check('localRunner reports what asbutler said, not the command line', () =>
+  assert.rejects(asb.localRunner('/bin/sh', '/bin').run(['-c', 'echo "show: no session with id \\"x\\"" >&2; exit 1']),
+    e => e.message === 'show: no session with id "x"' && asb.isGone(e.message)))
+
 await check('ago and splitCwd read as the card shows them', () => {
   const now = Date.parse('2026-12-25T12:00:00Z')
   const at = ms => asb.ago(new Date(now - ms).toISOString(), now)

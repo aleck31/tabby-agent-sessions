@@ -291,8 +291,9 @@ export function localRunner(bin: string, path: string): Runner {
     where: 'this machine',
     run: argv => new Promise((resolve, reject) => {
       const options = { maxBuffer: 32 * 1024 * 1024, env: { ...process.env, PATH: path } }
-      execFile(bin, argv, options, (err, stdout) => {
-        stdout ? resolve(stdout) : reject(err ?? new Error('asbutler produced no output'))
+      execFile(bin, argv, options, (err, stdout, stderr) => {
+        // Node's own message leads with the whole command line; asbutler's says what went wrong.
+        stdout ? resolve(stdout) : reject(new Error(stderr.trim() || err?.message || 'asbutler produced no output'))
       })
     }),
   }
@@ -461,6 +462,11 @@ export async function showLastTurn(
   } catch {
     throw new Error(`asbutler show on ${runner.where} returned non-JSON output`)
   }
+}
+
+/** The session was deleted elsewhere since the list was read. */
+export function isGone(error: string | undefined): boolean {
+  return !!error?.includes('no session with id')
 }
 
 export function lastTurnOf(shown: { turns?: { messages?: { role: string, text?: string }[] }[] }): LastTurn {

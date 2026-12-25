@@ -22,6 +22,7 @@ import {
   SortKey,
   ago,
   humanSize,
+  isGone,
   listSessions,
   childPath,
   localRunner,
@@ -541,7 +542,11 @@ export class SessionListComponent implements OnInit, OnDestroy {
         this.last = last
       }
     } catch (e: any) {
-      if (this.openId === id) {
+      if (this.openId === id && isGone(e.message)) {
+        this.openId = null
+        this.notifications.info('That session no longer exists; refreshing the list')
+        this.load()
+      } else if (this.openId === id) {
         this.lastError = `Could not read the last turn: ${e.message ?? String(e)}`
       }
     }
