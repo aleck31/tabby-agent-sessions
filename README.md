@@ -17,6 +17,7 @@ The **Agent Sessions** button in Tabby's toolbar shows or hides it. It stays bes
 - **SSH terminals work too**: asbutler runs on the remote host over Tabby's own connection, with no second login, and the header names the connection. If it isn't installed there, the sidebar says so and links to the [releases](https://github.com/aleck31/agent-session-butler/releases)
 - Kiro keeps sessions in three stores and copies one forward when a newer engine opens it, so its cards are tagged `v1`/`v2`/`v3`. A session whose directory no longer exists is tagged `orphan`
 - The card of the session running in the terminal you're in has a coloured left edge, orange while its agent waits for you
+- When a newer asbutler is out, a row at the bottom says so for the machine the terminal is on. **Update** runs `asbutler update` there in the background, after a confirm dialog; `×` skips that version
 - On a tab without a terminal, such as Settings, the last list stays dimmed and can't be acted on
 
 The list is read when the directory changes, when the agent in the terminal finishes a turn, and again on coming back to a tab or to Tabby after 30 seconds; the refresh button reads it at once.

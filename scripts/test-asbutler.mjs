@@ -405,6 +405,21 @@ await check('a delete gets time for every session, since agents take seconds eac
   assert.deepStrictEqual(limits, [180_000])
 })
 
+await check('parseVersion reads a newer release only from GitHub', () => {
+  const says = (tag, url) => `asbutler v0.8.7\n\nA newer release is available: ${tag}\n  ${url}\n  run \`asbutler update\` to install it\n`
+  const page = 'https://github.com/aleck31/agent-session-butler/releases/tag/v0.9.0'
+  assert.deepStrictEqual(asb.parseVersion(says('v0.9.0', page)), { current: '0.8.7', latest: '0.9.0', url: page })
+  assert.deepStrictEqual(asb.parseVersion(says('v0.9.0', 'file:///etc/passwd')), { current: '0.8.7' })
+  assert.deepStrictEqual(asb.parseVersion('asbutler v0.9.1\n'), { current: '0.9.1' })
+  assert.strictEqual(asb.parseVersion('unknown command'), null)
+})
+
+await check('an update counts only once the version has changed', async () => {
+  const runner = (after, stderr) => ({ exec: async () => ({ stdout: 'v0.8.7 → v0.9.0', stderr }), run: async () => `asbutler v${after}\n` })
+  assert.deepStrictEqual(await asb.updateAsbutler(runner('0.9.0', ''), '0.8.7'), { current: '0.9.0' })
+  await assert.rejects(asb.updateAsbutler(runner('0.8.7', 'update: permission denied\n'), '0.8.7'), { message: 'permission denied' })
+})
+
 await check('ago and splitCwd read as the card shows them', () => {
   const now = Date.parse('2026-12-25T12:00:00Z')
   const at = ms => asb.ago(new Date(now - ms).toISOString(), now)

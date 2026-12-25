@@ -14,6 +14,7 @@ import {
 
 import {
   AgentSession,
+  AsbutlerVersion,
   IS_WINDOWS,
   LastTurn,
   RemoveResult,
@@ -21,6 +22,7 @@ import {
   SEARCH_DIRS,
   SortKey,
   ago,
+  asbutlerVersion,
   humanSize,
   isGone,
   listSessions,
@@ -43,6 +45,7 @@ import {
   resumeLine,
   renameSession,
   resolveBinary,
+  updateAsbutler,
 } from './asbutler'
 import { State } from './agentStatus'
 import { AgentStatusService } from './agentStatus.service'
@@ -61,6 +64,25 @@ const STARTING = 'starting'
 /** How long a terminal may take to report its directory before the list says it doesn't. */
 const START_MS = 3000
 
+/** asbutler itself looks for a release once a day, so asking it more often finds nothing new. */
+const VERSION_MS = 24 * 3600_000
+
+/** How long "updated" stays before the notice goes. */
+const DONE_MS = 5000
+
+/** The asbutler on one machine. */
+interface Butler {
+  version: AsbutlerVersion | null
+  askedAt: number
+  phase?: 'updating' | 'done' | 'failed'
+  reason?: string
+}
+
+/** By machine, and outside the component: hiding the sidebar must not lose an update under way. */
+const butlers = new Map<string, Butler>()
+
+const SKIP_KEY = 'tabby-agent-sessions:skipped-asbutler:'
+
 interface Place {
   /** `placeKey` of the directory, or why there is none. */
   id: string
@@ -68,6 +90,8 @@ interface Place {
   /** The terminal stopped reporting a directory; this is the last one it reported. */
   held: boolean
   session: any
+  /** `placeKey` of the machine alone. */
+  machine?: string
   /** The tab the session runs in. */
   terminal?: any
 }
@@ -82,7 +106,7 @@ interface Place {
         <!-- Names the host when remote, so a wrong target or silent failure stays visible. -->
         <span class="as-where" *ngIf="transport" [title]="remoteAddress">{{ transport }}</span>
         <button class="as-ib" (click)="refresh()" [disabled]="loading || !place.cwd"
-                [title]="(loading ? 'Loading…' : 'Refresh') + ' · build ' + build">
+                [title]="(loading ? 'Loading…' : 'Refresh') + (butler?.version ? ' · asbutler ' + butler!.version!.current : '') + ' · build ' + build">
           <span class="as-spin" *ngIf="loading"></span>
           <span class="as-ic" *ngIf="!loading" [innerHTML]="ui.refresh"></span>
         </button>
@@ -218,6 +242,30 @@ interface Place {
           </div>
         </div>
       </div>
+
+      <div class="as-update" *ngIf="notice as b" [ngSwitch]="b.phase">
+        <div class="as-update-row" *ngSwitchCase="'updating'"><span class="as-spin"></span>Updating asbutler…</div>
+        <div class="as-update-row as-ok" *ngSwitchCase="'done'">
+          <span class="as-ic" [innerHTML]="ui.copied"></span>asbutler updated to {{ b.version!.current }}</div>
+        <ng-container *ngSwitchCase="'failed'">
+          <div class="as-update-row as-danger">
+            <span class="as-ic" [innerHTML]="ui.failed"></span><span>asbutler was not updated</span>
+            <button class="as-act" title="Dismiss" (click)="b.phase = undefined" [innerHTML]="ui.close"></button>
+          </div>
+          <div class="as-why">{{ b.reason }}</div>
+          <div class="as-ways">
+            <button class="as-link" (click)="copy('update', 'asbutler update')">{{ copied === 'update' ? 'Copied' : 'Copy command' }}</button>
+            <button class="as-link" (click)="open(b.version!.url!)">Download</button>
+          </div>
+        </ng-container>
+        <div class="as-update-row" *ngSwitchDefault>
+          <span class="as-ic" [innerHTML]="ui.update"></span>
+          <span class="as-path">asbutler {{ b.version!.current }} →
+            <button class="as-new" title="What's new" (click)="open(b.version!.url!)">{{ b.version!.latest }}</button></span>
+          <button class="as-go" (click)="update()">Update</button>
+          <button class="as-act" title="Skip this version" (click)="skipUpdate()" [innerHTML]="ui.close"></button>
+        </div>
+      </div>
     </div>
   `,
   styles: [`
@@ -340,6 +388,15 @@ interface Place {
     /* In one column with the messages' copy buttons, whatever the id's length. */
     .as-id .as-act { margin-right: 6px; }
     .as-facts code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0; background: none; color: inherit; font-size: 11.5px; }
+    .as-update { flex: none; padding: 7px 8px 7px 14px; border-top: 1px solid var(--as-line); color: var(--as-dim); font-size: 12.5px; }
+    .as-update-row { min-height: 24px; display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+    .as-update-row .as-act:last-child { margin-left: auto; }
+    .as-update-row .as-go + .as-act:last-child { margin-left: 0; }
+    .as-ok { color: #3fb26f; }
+    .as-new { color: var(--as-strong); text-decoration: underline; text-underline-offset: 2px; }
+    .as-go { flex: none; margin-left: auto; height: 24px; padding: 0 10px; border-radius: 6px; background: var(--as-field); color: var(--as-strong); }
+    .as-why { margin: 2px 6px 6px 20px; overflow-wrap: anywhere; user-select: text; }
+    .as-ways { margin: 0 0 3px 20px; display: flex; gap: 14px; }
   `],
 })
 export class SessionListComponent implements OnInit, OnDestroy {
@@ -805,6 +862,74 @@ export class SessionListComponent implements OnInit, OnDestroy {
     this.platform.openExternal('https://github.com/aleck31/agent-session-butler/releases')
   }
 
+  open(url: string): void {
+    this.platform.openExternal(url)
+  }
+
+  get butler(): Butler | undefined {
+    return butlers.get(this.place.machine!)
+  }
+
+  /** What the row at the bottom has to say about this machine's asbutler, if anything. */
+  get notice(): Butler | null {
+    const b = this.butler
+    return b && (b.phase || b.version?.latest && b.version.latest !== localStorage.getItem(SKIP_KEY + this.place.machine)) ? b : null
+  }
+
+  skipUpdate(): void {
+    localStorage.setItem(SKIP_KEY + this.place.machine, this.butler!.version!.latest!)
+  }
+
+  private async askVersion(again: boolean): Promise<void> {
+    const { machine, session } = this.place
+    if (!machine) {
+      return
+    }
+    const b: Butler = butlers.get(machine) ?? { version: null, askedAt: 0 }
+    if (b.phase || !again && Date.now() - b.askedAt < VERSION_MS) {
+      return
+    }
+    b.askedAt = Date.now()
+    butlers.set(machine, b)
+    try {
+      b.version = await asbutlerVersion(await this.runnerFor(session))
+    } catch {
+      // The list, asked at the same time, says what is wrong.
+    }
+  }
+
+  /** In the background, never typed into the terminal: an agent is often running there. */
+  async update(): Promise<void> {
+    // Taken before the dialog, like a delete's.
+    const b = this.butler!
+    const { machine } = this.place
+    const { current, latest } = b.version!
+    const runner = await this.currentRunner()
+    const { response } = await this.platform.showMessageBox({
+      type: 'warning',
+      message: `Update asbutler on ${runner.where}?`,
+      detail: `Runs "asbutler update"${runner.remote ? ' there' : ''}, which replaces the program: ${current} → ${latest}.`,
+      buttons: ['Cancel', 'Update'],
+      defaultId: 1,
+      cancelId: 0,
+    })
+    if (response !== 1 || b.phase) {
+      return
+    }
+    b.phase = 'updating'
+    try {
+      b.version = await updateAsbutler(runner, current)
+      b.phase = 'done'
+      setTimeout(() => b.phase = undefined, DONE_MS)
+      if (this.place.machine === machine) {
+        this.load()
+      }
+    } catch (e: any) {
+      b.phase = 'failed'
+      b.reason = e.message ?? String(e)
+    }
+  }
+
   /** Which machine asbutler runs on, shown so a wrong host or a hang is never silent. */
   get transport(): string | null {
     const { cwd, session } = this.place
@@ -840,6 +965,7 @@ export class SessionListComponent implements OnInit, OnDestroy {
   }
 
   refresh(): void {
+    this.askVersion(true)
     this.load()
   }
 
@@ -917,6 +1043,7 @@ export class SessionListComponent implements OnInit, OnDestroy {
     if (!cwd) {
       return
     }
+    this.askVersion(false)
     const generation = ++this.generation
     this.error = null
     this.loading = true
@@ -1034,7 +1161,8 @@ export class SessionListComponent implements OnInit, OnDestroy {
       const cwd = reported ?? this.lastCwd.get(tab)
       if (cwd) {
         this.lastCwd.set(tab, cwd)
-        return { id: placeKey(cwd, session.ssh ? session.ssh.profile ?? {} : undefined), cwd, held: !reported, session, terminal: tab }
+        const profile = session.ssh ? session.ssh.profile ?? {} : undefined
+        return { id: placeKey(cwd, profile), machine: placeKey('', profile), cwd, held: !reported, session, terminal: tab }
       }
     }
     return none

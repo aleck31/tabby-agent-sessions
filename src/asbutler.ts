@@ -127,6 +127,8 @@ export interface Runner {
   where: string
   /** `timeoutMs` bounds a remote call only, where a dead connection would otherwise hang it. */
   run(argv: string[], timeoutMs?: number): Promise<string>
+  /** Both streams as they came, for a command that explains a failure on stderr after printing to stdout. */
+  exec(argv: string[], timeoutMs?: number): Promise<{ stdout: string, stderr: string }>
 }
 
 /**
@@ -287,30 +289,67 @@ export async function childPath(): Promise<string> {
 
 /** Local runner; `rm` exits non-zero but still prints why, so stdout wins when present. */
 export function localRunner(bin: string, path: string): Runner {
+  const exec: Runner['exec'] = argv => new Promise((resolve, reject) => {
+    const options = { maxBuffer: 32 * 1024 * 1024, env: { ...process.env, PATH: path } }
+    execFile(bin, argv, options, (err, stdout, stderr) =>
+      err && !stdout && !stderr ? reject(err) : resolve({ stdout, stderr }))
+  })
   return {
     remote: false,
     where: 'this machine',
-    run: argv => new Promise((resolve, reject) => {
-      const options = { maxBuffer: 32 * 1024 * 1024, env: { ...process.env, PATH: path } }
-      execFile(bin, argv, options, (err, stdout, stderr) => {
-        // Node's own message leads with the whole command line; asbutler's says what went wrong.
-        stdout ? resolve(stdout) : reject(new Error(stderr.trim() || err?.message || 'asbutler produced no output'))
-      })
-    }),
+    exec,
+    run: async argv => {
+      const { stdout, stderr } = await exec(argv)
+      if (!stdout) {
+        throw new Error(stderr.trim() || 'asbutler produced no output')
+      }
+      return stdout
+    },
   }
 }
 
 /** Bare `asbutler`, found via the remote login PATH; agentSessions.binary is a local path. */
 export function remoteRunner(client: any, host: string): Runner {
+  const exec: Runner['exec'] = async (argv, timeoutMs) => {
+    const path = await remoteLoginPath(client, host)
+    return execOverSsh(client, remoteCommand(['asbutler', ...argv], path), host, timeoutMs)
+  }
   return {
     remote: true,
     where: host,
+    exec,
     run: async (argv, timeoutMs) => {
-      const path = await remoteLoginPath(client, host)
-      const { stdout, stderr } = await execOverSsh(client, remoteCommand(['asbutler', ...argv], path), host, timeoutMs)
+      const { stdout, stderr } = await exec(argv, timeoutMs)
       return interpretOutput(stdout, stderr, host)
     },
   }
+}
+
+export interface AsbutlerVersion {
+  current: string
+  /** A newer release and its page. asbutler looks at most once a day, and says nothing when it cannot. */
+  latest?: string
+  url?: string
+}
+
+export function parseVersion(stdout: string): AsbutlerVersion | null {
+  const current = /^asbutler v?(\d\S*)/m.exec(stdout)
+  const newer = /available: v?(\d\S*)\s+(https:\/\/github\.com\/\S+)/.exec(stdout)
+  return current && { current: current[1], ...newer && { latest: newer[1], url: newer[2] } }
+}
+
+export async function asbutlerVersion(runner: Runner): Promise<AsbutlerVersion | null> {
+  return parseVersion(await runner.run(['version']))
+}
+
+/** asbutler gives its own download 5 minutes. Asked again afterwards, since no exit status reaches us over SSH. */
+export async function updateAsbutler(runner: Runner, from: string): Promise<AsbutlerVersion> {
+  const { stderr } = await runner.exec(['update'], 330_000)
+  const now = await asbutlerVersion(runner)
+  if (!now || now.current === from) {
+    throw new Error(stderr.trim().replace(/^update: /, '') || 'asbutler did not say why')
+  }
+  return now
 }
 
 /** asbutler owns session parsing; `--path` must narrow before it enriches. ADR-0002 D1/D2. */
