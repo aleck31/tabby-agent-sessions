@@ -4,6 +4,8 @@ A sidebar for Tabby listing the AI agent sessions of the current terminal's work
 
 The **Agent Sessions** button in Tabby's toolbar shows or hides it. It stays beside every tab, follows whichever terminal you're in, comes back open after a restart, and keeps the width you drag it to.
 
+![Three tabs running Claude Code, Kiro and Codex, with the sidebar listing the project's sessions; the first agent is waiting for a permission](https://raw.githubusercontent.com/aleck31/tabby-agent-sessions/master/docs/sidebar.png)
+
 ## Using it
 
 - **Cards** show the title, agent, message count and last update, plus the model of the last reply and the number of subagents where the agent records them. Hover for exact figures, or `⌄` to read the last turn (what you asked, and the agent's final reply, each with its time and a copy button for the full text) with the session's size, date and id, which has a copy button too
