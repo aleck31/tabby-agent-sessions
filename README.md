@@ -12,7 +12,7 @@ The **Agent Sessions** button in Tabby's toolbar shows or hides it. It stays bes
 - `✎` renames in place: Enter saves, Escape cancels
 - The bin deletes, after a confirm dialog. **Permanent**: asbutler removes the session itself
 - Cmd/Ctrl-click and Shift-click select several cards, to delete them together; ones in use are skipped
-- **SSH terminals work too**: asbutler runs on the remote host over Tabby's own connection, with no second login, and the header names the host. If it isn't installed there, the sidebar says so and links to the [releases](https://github.com/aleck31/agent-session-butler/releases)
+- **SSH terminals work too**: asbutler runs on the remote host over Tabby's own connection, with no second login, and the header names the connection. If it isn't installed there, the sidebar says so and links to the [releases](https://github.com/aleck31/agent-session-butler/releases)
 - Kiro keeps sessions in three stores and copies one forward when a newer engine opens it, so its cards are tagged `v1`/`v2`/`v3`. A session whose directory no longer exists is tagged `orphan`
 - The card of the session running in the terminal you're in has a coloured left edge, orange while its agent waits for you
 - On a tab without a terminal, such as Settings, the last list stays dimmed and can't be acted on

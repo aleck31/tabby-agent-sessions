@@ -80,7 +80,7 @@ interface Place {
       <div class="as-head" [class.as-drag]="!pane" [class.as-titlebar]="titleBar">
         <strong>Agent Sessions</strong>
         <!-- Names the host when remote, so a wrong target or silent failure stays visible. -->
-        <span class="as-where" *ngIf="transport" [title]="transport">{{ transport }}</span>
+        <span class="as-where" *ngIf="transport" [title]="remoteAddress">{{ transport }}</span>
         <button class="as-ib" (click)="refresh()" [disabled]="loading || !place.cwd"
                 [title]="(loading ? 'Loading…' : 'Refresh') + ' · build ' + build">
           <span class="as-spin" *ngIf="loading"></span>
@@ -807,7 +807,12 @@ export class SessionListComponent implements OnInit, OnDestroy {
   /** Which machine asbutler runs on, shown so a wrong host or a hang is never silent. */
   get transport(): string | null {
     const { cwd, session } = this.place
-    return cwd && session?.ssh ? `on ${session.ssh.profile?.options?.host ?? 'the remote host'}` : null
+    return cwd && session?.ssh ? `on ${remoteName(session)}` : null
+  }
+
+  get remoteAddress(): string {
+    const { user, host, port } = this.place.session?.ssh?.profile?.options ?? {}
+    return `${this.transport}\n${user ? user + '@' : ''}${host}${port && port !== 22 ? ':' + port : ''}`
   }
 
   /** Kept out of the template: prose with apostrophes needs double escaping through the TS literal. */
@@ -967,7 +972,7 @@ export class SessionListComponent implements OnInit, OnDestroy {
   private async runnerFor(session: any): Promise<Runner> {
     const client = sshClient(session)
     if (client) {
-      return remoteRunner(client, session.ssh.profile?.options?.host ?? 'the remote host')
+      return remoteRunner(client, remoteName(session))
     }
     const path = await childPath()
     const bin = resolveBinary(this.bin, path)
@@ -1017,6 +1022,12 @@ export class SessionListComponent implements OnInit, OnDestroy {
     }
     return none
   }
+}
+
+/** The connection's name in Tabby: an address says little about which machine it is. */
+function remoteName(session: any): string {
+  const profile = session.ssh.profile
+  return profile?.name || profile?.options?.host || 'the remote host'
 }
 
 /** An SSH shell holds its SSHSession on `.ssh`, whose `.ssh` is the live russh client. */
