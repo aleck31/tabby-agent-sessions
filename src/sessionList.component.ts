@@ -77,7 +77,7 @@ interface Place {
   template: `
     <!-- Classes stay as-prefixed: Tabby's global Bootstrap matches bare names like .row or .card. -->
     <div class="as-panel">
-      <div class="as-head" [class.as-drag]="!pane">
+      <div class="as-head" [class.as-drag]="!pane" [class.as-titlebar]="titleBar">
         <strong>Agent Sessions</strong>
         <!-- Names the host when remote, so a wrong target or silent failure stays visible. -->
         <span class="as-where" *ngIf="transport" [title]="transport">{{ transport }}</span>
@@ -239,6 +239,9 @@ interface Place {
     .as-ic { display: inline-grid; place-items: center; flex: none; font-size: 14px; line-height: 0; }
     .as-head { flex: none; height: 38px; padding: 0 8px 0 14px; display: flex; align-items: center; gap: 2px; }
     .as-head.as-drag { -webkit-app-region: drag; }
+    /* Tabby's own tab bar colour, so the two read as one bar across the window. */
+    .as-head.as-titlebar { background: var(--theme-bg-more-2); }
+    .as-titlebar + .as-cwd { padding-top: 10px; }
     .as-head strong { flex: none; font-weight: 600; font-size: 14px; color: var(--as-strong); }
     .as-where { margin-left: 6px; color: var(--as-dim); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .as-ib { flex: none; width: 28px; height: 28px; border-radius: 6px; display: grid; place-items: center;
@@ -342,6 +345,8 @@ interface Place {
 export class SessionListComponent implements OnInit, OnDestroy {
   /** Set when shown in a split pane: the list then follows its own split, not the active tab. */
   @Input() pane: BaseTabComponent | null = null
+  /** The header sits level with Tabby's tab bar and continues it. */
+  @Input() titleBar = false
   @Output() hide = new EventEmitter<void>()
 
   place: Place = { id: NO_TERMINAL, cwd: null, held: false, session: null }

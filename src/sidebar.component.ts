@@ -12,7 +12,7 @@ const MIN_WIDTH_PX = 260
   template: `
     <div class="as-grip" title="Drag to resize" (pointerdown)="resize($event)"></div>
     <div class="as-controls" *ngIf="underWindowControls"></div>
-    <agent-session-list (hide)="hide.emit()"></agent-session-list>
+    <agent-session-list [titleBar]="besideTabBar && !underWindowControls" (hide)="hide.emit()"></agent-session-list>
   `,
   styles: [`
     :host { position: relative; flex: none; height: 100%; min-width: 260px; max-width: 60vw;
@@ -21,8 +21,8 @@ const MIN_WIDTH_PX = 260
     agent-session-list { flex: 1; }
     .as-grip { position: absolute; left: -4px; top: 0; bottom: 0; width: 8px; cursor: ew-resize; z-index: 5; }
     .as-grip:hover, .as-grip:active { background: linear-gradient(90deg, transparent 3px, var(--theme-primary) 3px 5px, transparent 5px); }
-    .as-controls { flex: none; height: 32px; -webkit-app-region: drag;
-                   background: color-mix(in srgb, var(--theme-fg) 7%, var(--theme-bg)); }
+    /* Height and colour of Tabby's tab bar, which it continues. */
+    .as-controls { flex: none; height: 38px; -webkit-app-region: drag; background: var(--theme-bg-more-2); }
   `],
 })
 export class SidebarComponent implements OnInit {
@@ -36,8 +36,11 @@ export class SidebarComponent implements OnInit {
 
   /** Windows draws its window buttons over the top right corner when the tab bar is the title bar. */
   get underWindowControls(): boolean {
-    const { frame, tabsLocation } = this.config.store.appearance
-    return IS_WINDOWS && frame === 'thin' && tabsLocation === 'top'
+    return IS_WINDOWS && this.config.store.appearance.frame === 'thin' && this.besideTabBar
+  }
+
+  get besideTabBar(): boolean {
+    return this.config.store.appearance.tabsLocation === 'top'
   }
 
   ngOnInit(): void {
