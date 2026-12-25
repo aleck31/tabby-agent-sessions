@@ -294,13 +294,13 @@ await check('shortIds falls back when two ids are identical', () => {
 
 await check('lastTurnOf takes the prompt and the final reply, skipping empty ones', () => {
   const turn = asb.lastTurnOf({ turns: [{ messages: [
-    { role: 'user', text: '# Brief\n\nfix **it**' },
+    { role: 'user', text: '# Brief\n\nfix **it**', at: '2026-12-25T06:03:44Z' },
     { role: 'assistant', text: 'looking' },
     { role: 'assistant', text: 'Done: `a.ts`\n\n| a | b |\n|---|---|\n' },
     { role: 'assistant', text: '  ' },
   ] }] })
-  assert.strictEqual(turn.user, '# Brief\n\nfix **it**', 'kept as written, for copying')
-  assert.deepStrictEqual([turn.user, turn.agent].map(asb.plainText), ['Brief fix it', 'Done: a.ts | a | b |'])
+  assert.deepStrictEqual(turn.user, { text: '# Brief\n\nfix **it**', at: '2026-12-25T06:03:44Z' }, 'kept as written, for copying')
+  assert.deepStrictEqual([turn.user, turn.agent].map(m => asb.plainText(m.text)), ['Brief fix it', 'Done: a.ts | a | b |'])
   assert.deepStrictEqual(asb.lastTurnOf({ turns: [] }), { user: undefined, agent: undefined })
 })
 

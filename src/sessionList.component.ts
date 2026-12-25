@@ -193,17 +193,21 @@ interface Place {
               <ng-container *ngFor="let who of ['user', 'agent']">
                 <div class="as-said" *ngIf="last[who]" [class.as-you]="who === 'user'">
                   <b>{{ who === 'user' ? 'You' : agentName(s.agent) }}</b>
+                  <span class="as-at" *ngIf="last[who].at as at" [title]="at | date: 'yyyy-MM-dd HH:mm:ss'">{{ at | date: 'MM-dd HH:mm' }}</span>
                   <button class="as-act" [title]="copied === who ? 'Copied' : 'Copy the whole message'"
-                          (click)="$event.stopPropagation(); copy(who)"
+                          (click)="$event.stopPropagation(); copy(who, last[who].text)"
                           [innerHTML]="copied === who ? ui.copied : ui.copy"></button>
-                  <p>{{ plainText(last[who]) }}</p>
+                  <p>{{ plainText(last[who].text) }}</p>
                 </div>
               </ng-container>
               <div class="as-note" *ngIf="!last.user && !last.agent">No text in the last turn</div>
             </ng-container>
             <div class="as-facts">{{ breakdown(s) }}<br>
               {{ s.modifiedAt | date: 'yyyy-MM-dd HH:mm' }} · {{ s.sizeHuman }}<br>
-              <code>{{ s.id }}</code></div>
+              <span class="as-id"><code [title]="s.id">{{ s.id }}</code>
+                <button class="as-act" [title]="copied === 'id' ? 'Copied' : 'Copy the session id'"
+                        (click)="$event.stopPropagation(); copy('id', s.id)"
+                        [innerHTML]="copied === 'id' ? ui.copied : ui.copy"></button></span></div>
           </div>
         </div>
       </div>
@@ -307,15 +311,19 @@ interface Place {
     .as-buttons .as-danger { margin-left: auto; padding: 0 4px; background: none; color: var(--as-red); }
     .as-note { margin-bottom: 8px; color: var(--as-dim); font-style: italic; overflow-wrap: anywhere; }
     /* Yours is filled and the agent's outlined, so who said what shows before reading. */
-    .as-said { margin-bottom: 8px; padding: 6px 10px 9px; display: grid; grid-template-columns: 1fr auto; align-items: center;
+    .as-said { margin-bottom: 8px; padding: 6px 10px 9px; display: grid; grid-template-columns: auto 1fr auto; align-items: center;
                border: 1px solid var(--as-line); border-radius: 8px; }
     .as-said.as-you { background: var(--as-field); border-color: transparent; }
     .as-said b { font-size: 12px; font-weight: 600; color: var(--as-dim); }
-    .as-said .as-act { margin-right: -5px; }
+    .as-at { margin-left: 8px; font-size: 12px; color: var(--as-dim); font-variant-numeric: tabular-nums; }
+    .as-said .as-act { grid-column: 3; margin-right: -5px; }
     .as-said p { grid-column: 1 / -1; margin: 0; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical;
                  overflow: hidden; overflow-wrap: anywhere; }
     .as-facts { color: var(--as-dim); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
-    .as-facts code { padding: 0; background: none; color: inherit; font-size: 11.5px; }
+    .as-id { display: flex; align-items: center; gap: 4px; }
+    /* In one column with the messages' copy buttons, whatever the id's length. */
+    .as-id .as-act { margin-right: 6px; }
+    .as-facts code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0; background: none; color: inherit; font-size: 11.5px; }
   `],
 })
 export class SessionListComponent implements OnInit, OnDestroy {
@@ -347,7 +355,7 @@ export class SessionListComponent implements OnInit, OnDestroy {
   openId: string | null = null
   last: LastTurn | null = null
   lastError: string | null = null
-  /** Whose message was just copied, for the tick that confirms it. */
+  /** What was just copied, for the tick that confirms it. */
   copied: string | null = null
   error: string | null = null
   loading = false
@@ -571,9 +579,9 @@ export class SessionListComponent implements OnInit, OnDestroy {
     }
   }
 
-  copy(who: string): void {
-    this.platform.setClipboard({ text: this.last![who as keyof LastTurn]! })
-    this.copied = who
+  copy(what: string, text: string): void {
+    this.platform.setClipboard({ text })
+    this.copied = what
     setTimeout(() => this.copied = null, 1500)
   }
 

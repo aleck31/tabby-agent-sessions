@@ -453,7 +453,9 @@ export function humanSize(bytes: number): string {
 }
 
 /** The last thing the user asked and the agent's last words on it; either is absent when the turn has none. */
-export interface LastTurn { user?: string, agent?: string }
+/** `at` is missing where the agent records no time per message, as in Kiro v2. */
+export interface Said { text: string, at?: string }
+export interface LastTurn { user?: Said, agent?: Said }
 
 /** Reads one session's file, so it runs for a single expanded card, never per row. */
 export async function showLastTurn(
@@ -473,12 +475,14 @@ export function isGone(error: string | undefined): boolean {
   return !!error?.includes('no session with id')
 }
 
-export function lastTurnOf(shown: { turns?: { messages?: { role: string, text?: string }[] }[] }): LastTurn {
-  const messages = (shown.turns?.[shown.turns.length - 1]?.messages ?? []).filter(m => m.text?.trim())
+export function lastTurnOf(shown: { turns?: { messages?: { role: string, text?: string, at?: string }[] }[] }): LastTurn {
+  const messages = (shown.turns?.[shown.turns.length - 1]?.messages ?? [])
+    .map(m => ({ role: m.role, said: { text: m.text?.trim() ?? '', at: m.at } }))
+    .filter(m => m.said.text)
   const agent = messages.filter(m => m.role !== 'user')
   return {
-    user: messages.find(m => m.role === 'user')?.text?.trim(),
-    agent: agent[agent.length - 1]?.text?.trim(),
+    user: messages.find(m => m.role === 'user')?.said,
+    agent: agent[agent.length - 1]?.said,
   }
 }
 

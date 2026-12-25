@@ -6,7 +6,7 @@ The **Agent Sessions** button in Tabby's toolbar shows or hides it. It stays bes
 
 ## Using it
 
-- **Cards** show the title, agent, message count and last update, plus the model of the last reply and the number of subagents where the agent records them. Hover for exact figures, or `⌄` to read the last turn (what you asked, and the agent's final reply, each with a copy button for the full text) with the session's id, size and date
+- **Cards** show the title, agent, message count and last update, plus the model of the last reply and the number of subagents where the agent records them. Hover for exact figures, or `⌄` to read the last turn (what you asked, and the agent's final reply, each with its time and a copy button for the full text) with the session's size, date and id, which has a copy button too
 - **Search** matches titles and ids; the agent icons filter; sort by last updated, most messages or size
 - A click selects a card; **double-click** (or `▷`) types its resume command, e.g. `claude --resume <id>`, into the current terminal. Refused while a running agent holds the session (`in use`), when asbutler has no resume command for that agent, and while the terminal is running something
 - `✎` renames in place: Enter saves, Escape cancels
