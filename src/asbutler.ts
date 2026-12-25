@@ -125,7 +125,8 @@ export interface RemoveResult {
 export interface Runner {
   remote: boolean
   where: string
-  run(argv: string[]): Promise<string>
+  /** `timeoutMs` bounds a remote call only, where a dead connection would otherwise hang it. */
+  run(argv: string[], timeoutMs?: number): Promise<string>
 }
 
 /**
@@ -304,9 +305,9 @@ export function remoteRunner(client: any, host: string): Runner {
   return {
     remote: true,
     where: host,
-    run: async argv => {
+    run: async (argv, timeoutMs) => {
       const path = await remoteLoginPath(client, host)
-      const { stdout, stderr } = await execOverSsh(client, remoteCommand(['asbutler', ...argv], path), host)
+      const { stdout, stderr } = await execOverSsh(client, remoteCommand(['asbutler', ...argv], path), host, timeoutMs)
       return interpretOutput(stdout, stderr, host)
     },
   }
@@ -407,6 +408,9 @@ export async function removeSessions(
   return results
 }
 
+/** asbutler's own limit for one agent CLI call; Kiro v3 takes about 5s per session, one after another. */
+const REMOVE_MS = 60_000
+
 /** asbutler's refusal when one Kiro v1 id names conversations in several cwds; they can only go together. */
 export function needsAllWithId(error: string | undefined): boolean {
   return !!error?.includes('--all-with-id')
@@ -421,7 +425,7 @@ async function removeOneStore(
   const argv = ['rm', ...ids, ...targetArgs(target), ...(allWithId ? ['--all-with-id'] : [])]
   let stdout: string
   try {
-    stdout = await runner.run(argv)
+    stdout = await runner.run(argv, REMOVE_MS * ids.length)
   } catch (e: any) {
     // The refusal may arrive as a failed run instead of a JSON result; treat it as a per-id answer.
     if (!needsAllWithId(e?.message)) {

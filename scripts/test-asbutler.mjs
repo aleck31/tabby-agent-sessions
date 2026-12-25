@@ -328,6 +328,13 @@ await check('localRunner reports what asbutler said, not the command line', () =
   assert.rejects(asb.localRunner('/bin/sh', '/bin').run(['-c', 'echo "show: no session with id \\"x\\"" >&2; exit 1']),
     e => e.message === 'show: no session with id "x"' && asb.isGone(e.message)))
 
+await check('a delete gets time for every session, since agents take seconds each', async () => {
+  const limits = []
+  const runner = { where: 'h', run: async (argv, ms) => { limits.push(ms); return '[]' } }
+  await asb.removeSessions(runner, ['a', 'b', 'c'].map(id => ({ id, store: 'v3', cwd: '/w' })))
+  assert.deepStrictEqual(limits, [180_000])
+})
+
 await check('ago and splitCwd read as the card shows them', () => {
   const now = Date.parse('2026-12-25T12:00:00Z')
   const at = ms => asb.ago(new Date(now - ms).toISOString(), now)
