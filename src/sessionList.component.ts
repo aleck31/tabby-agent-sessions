@@ -223,7 +223,8 @@ interface Place {
     button { background: none; border: 0; padding: 0; margin: 0; color: inherit; font: inherit; cursor: pointer; }
     button:disabled { cursor: default; opacity: .6; }
     button:focus-visible, select:focus-visible { outline: 2px solid var(--theme-primary); outline-offset: -1px; }
-    /* The icon is innerHTML, which carries no scope attribute; its svg is sized in em instead. */
+    /* ::ng-deep reaches innerHTML. Tabby's command palette, once opened, sizes every svg on the page to 100%. */
+    :host ::ng-deep svg { width: 1em; height: 1em; }
     .as-ic { display: inline-grid; place-items: center; flex: none; font-size: 14px; line-height: 0; }
     .as-head { flex: none; height: 38px; padding: 0 8px 0 14px; display: flex; align-items: center; gap: 2px; }
     .as-head.as-drag { -webkit-app-region: drag; }
