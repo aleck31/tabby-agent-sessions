@@ -136,6 +136,7 @@ interface Place {
         <div class="as-card" *ngFor="let s of visible; trackBy: trackRow"
              [class.as-selected]="selectedIds.has(key(s))"
              [class.as-open]="openId === key(s)"
+             [class.as-stale]="deleting.has(key(s))"
              (click)="onRowClick(s, $event)"
              (dblclick)="resume(s)">
           <div class="as-line">
@@ -312,6 +313,8 @@ export class SessionListComponent implements OnInit, OnDestroy {
   readonly ago = ago
   readonly ui: Record<keyof typeof UI_ICONS, SafeHtml>
   selectedIds = new Set<string>()
+  /** Rows being deleted; an agent's own CLI can take seconds. */
+  deleting = new Set<string>()
   /** Row currently being renamed inline, and the title it started from. */
   editingId: string | null = null
   editingTitle = ''
@@ -607,6 +610,7 @@ export class SessionListComponent implements OnInit, OnDestroy {
       return
     }
 
+    doomed.forEach(s => this.deleting.add(this.key(s)))
     try {
       let results = await asbutlerRemove(runner, doomed)
       results = await this.confirmAllWithId(runner, doomed, results)
@@ -622,6 +626,8 @@ export class SessionListComponent implements OnInit, OnDestroy {
       }
     } catch (e: any) {
       this.notifications.error(`Delete failed: ${e.message ?? String(e)}`)
+    } finally {
+      doomed.forEach(s => this.deleting.delete(this.key(s)))
     }
   }
 
@@ -831,14 +837,22 @@ export class SessionListComponent implements OnInit, OnDestroy {
     this.applyFilter()
   }
 
-  /** Takes deleted rows out of the place they were deleted from, on screen or not. */
+  /**
+   * Takes deleted rows out of the place they were deleted from, on screen or not. By key: a refresh
+   * during the delete has replaced the row objects.
+   */
   private dropRows(id: string, removed: AgentSession[]): void {
+    const gone = new Set(removed.map(rowKey))
     const known = this.known.get(id)
     if (known) {
-      known.sessions = known.sessions.filter(s => !removed.includes(s))
+      known.sessions = known.sessions.filter(s => !gone.has(rowKey(s)))
     }
     if (id === this.rowsId) {
-      this.showRows(id, this.sessions.filter(s => !removed.includes(s)))
+      this.showRows(id, this.sessions.filter(s => !gone.has(rowKey(s))))
+      // A listing already running may have read the sessions before they were deleted.
+      if (this.loading) {
+        this.load()
+      }
     }
   }
 
