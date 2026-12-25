@@ -174,13 +174,13 @@ interface Place {
                     (click)="$event.stopPropagation(); toggleDetails(s)" [innerHTML]="ui.chevron"></button>
           </div>
           <div class="as-meta">
-            <span class="as-ic" [innerHTML]="agentIcon(s.agent)"></span>
+            <span class="as-ic" [class.as-inuse]="s.locked" [title]="s.locked ? 'In use by a running agent' : ''"
+                  [innerHTML]="agentIcon(s.agent)"></span>
             <span>{{ agentName(s.agent) }}</span>
             <span class="as-tag" *ngIf="s.store" [class.as-old]="s.store !== 'v3'"
                   [title]="storeHint(s)">{{ s.store }}</span>
             <span class="as-tag as-orphan" *ngIf="s.orphan"
                   title="This session's directory no longer exists">orphan</span>
-            <span class="as-inuse" *ngIf="s.locked && here !== key(s)" title="Held by a running agent">in use</span>
             <span class="as-dot" [title]="breakdown(s)">{{ s.messageCount }} msgs</span>
             <span class="as-dot" [title]="s.modifiedAt | date: 'yyyy-MM-dd HH:mm'">{{ ago(s.modifiedAt) }}</span>
             <span class="as-dot" *ngIf="s.subagents">{{ s.subagents }} subagent{{ s.subagents > 1 ? 's' : '' }}</span>
@@ -312,8 +312,10 @@ interface Place {
     .as-old { opacity: .7; }
     /* Amber, not red: an orphan is stale, not broken, and red is the delete affordance. */
     .as-orphan { color: #c98a1b; border-color: currentColor; }
-    .as-inuse { display: inline-flex; align-items: center; gap: 5px; color: #3fa66a; }
-    .as-inuse::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+    /* On the icon's corner, ringed in the panel's colour, so it takes no room from the text. */
+    .as-inuse { position: relative; }
+    .as-inuse::after { content: ''; position: absolute; right: -3px; bottom: -2px; width: 6px; height: 6px; border-radius: 50%;
+                       background: #3fb26f; box-shadow: 0 0 0 1.5px var(--as-tint); }
     .as-details { margin-top: 9px; user-select: text; }
     .as-buttons { display: flex; gap: 8px; margin-bottom: 10px; user-select: none; }
     .as-buttons button { height: 28px; padding: 0 12px; display: flex; align-items: center; gap: 6px; border-radius: 6px;
