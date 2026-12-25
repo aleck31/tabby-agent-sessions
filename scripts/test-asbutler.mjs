@@ -7,11 +7,12 @@ import assert from 'assert'
 
 const out = mkdtempSync(join(tmpdir(), 'asb-test-'))
 execFileSync('./node_modules/typescript/bin/tsc', [
-  'src/asbutler.ts', '--outDir', out,
+  'src/asbutler.ts', 'src/agentStatus.ts', '--outDir', out,
   '--target', 'es2020', '--module', 'commonjs', '--skipLibCheck',
 ], { stdio: 'inherit' })
 
 const asb = await import(join(out, 'asbutler.js'))
+const status = await import(join(out, 'agentStatus.js'))
 let passed = 0
 // await, or an async body's assertion becomes an unhandled rejection instead of a failure.
 const check = async (name, fn) => {
@@ -302,6 +303,71 @@ await check('lastTurnOf takes the prompt and the final reply, skipping empty one
   assert.deepStrictEqual(turn.user, { text: '# Brief\n\nfix **it**', at: '2026-12-25T06:03:44Z' }, 'kept as written, for copying')
   assert.deepStrictEqual([turn.user, turn.agent].map(m => asb.plainText(m.text)), ['Brief fix it', 'Done: a.ts | a | b |'])
   assert.deepStrictEqual(asb.lastTurnOf({ turns: [] }), { user: undefined, agent: undefined })
+})
+
+await check('OscReader finds sequences cut anywhere, with either ending', () => {
+  const stream = Buffer.from('a\x1b]0;标题\x07b\x1b[1m\x1b]7501;state=idle\x1b\\c')
+  for (let i = 0; i <= stream.length; i++) {
+    const reader = new status.OscReader()
+    assert.deepStrictEqual([...reader.read(stream.subarray(0, i)), ...reader.read(stream.subarray(i))], ['0;标题', '7501;state=idle'], `cut at ${i}`)
+  }
+})
+
+const agentsAfter = (...oscs) => {
+  const agents = new status.TerminalAgents()
+  oscs.forEach(osc => agents.apply(osc))
+  return agents
+}
+
+await check('an agent waiting for the user outweighs the rest, and answering clears it', () => {
+  const agents = agentsAfter('7501;state=working:app=codex', '7501;state=blocked:kind=permission:id=a/b')
+  assert.deepStrictEqual([agents.urgent, agents.state], ['blocked', 'blocked'])
+  agents.apply('7501;state=clear:id=a')
+  assert.deepStrictEqual([agents.urgent, agents.state], ['working', 'working'])
+  assert.strictEqual(agents.apply('7501;?'), 'query')
+  assert.strictEqual(agents.apply('7501;state=paused'), null, 'a state from a later revision')
+})
+
+await check('a result shows until seen, and a repeat of it is not news', () => {
+  const agents = agentsAfter('7501;state=done:app=claude-code')
+  assert.strictEqual(agents.urgent, 'done')
+  agents.see()
+  assert.deepStrictEqual([agents.urgent, agents.apply('7501;state=done:app=claude-code'), agents.urgent], [null, null, null])
+  agents.apply('7501;state=working:app=claude-code')
+  agents.apply('7501;state=done:app=claude-code')
+  assert.strictEqual(agents.urgent, 'done')
+})
+
+await check('a shell prompt ends what a killed agent left, but not an unseen result', () => {
+  for (const prompt of ['133;A', '1337;CurrentDir=/tmp']) {
+    assert.strictEqual(agentsAfter('7501;state=blocked:app=codex', prompt).urgent, null)
+    assert.strictEqual(agentsAfter('7501;state=error:app=codex', prompt).urgent, 'error')
+  }
+})
+
+await check('the running session is named by its resume command, its title, or our own Resume', () => {
+  const rows = [
+    { id: 'k1', agent: 'Kiro', store: 'v3', title: 'Same' }, { id: 'c1', agent: 'Claude Code', store: '', title: '主力 开发' },
+    { id: 'c2', agent: 'Claude Code', store: '', title: 'Same' }, { id: 'c3', agent: 'Claude Code', store: '', title: 'Same', locked: true },
+    { id: 'x1', agent: 'Codex', store: '', title: 'Fix it' },
+  ]
+  const runs = agents => agents.session(rows, asb.rowKey)?.id
+  const argv = a => a.map(x => Buffer.from(x).toString('base64')).join(',')
+  assert.strictEqual(runs(agentsAfter(`7577;pid=1:time=1:argv=${argv(['kiro-cli', '--resume-id', 'k1'])}:mac=0`)), 'k1')
+  assert.strictEqual(runs(agentsAfter('7501;state=idle:app=claude-code', '0;✳ 主力 开发')), 'c1')
+  assert.strictEqual(runs(agentsAfter('7501;state=idle:app=codex', '0;Fix it | my-project')), 'x1')
+  const long = 'Find out how the terminal title is cut when a thread name runs past eighty characters'
+  rows.push({ id: 'x2', agent: 'Codex', store: '', title: long.slice(0, 80) + '…' })
+  assert.strictEqual(runs(agentsAfter('7501;state=idle:app=codex', `0;${long.slice(0, 45)}... | my-project`)), 'x2')
+  assert.strictEqual(runs(agentsAfter('7501;state=idle:app=codex', `0;${long} | my-project`)), 'x2')
+  assert.strictEqual(runs(agentsAfter('7501;state=idle:app=codex', '0;Fix | my-project')), undefined, 'a shorter title is another one')
+  assert.strictEqual(runs(agentsAfter('0;主力 开发')), undefined, 'a title alone may be the shell\'s')
+  const twins = agentsAfter('7501;state=idle:app=claude-code', '0;Same')
+  assert.strictEqual(runs(twins), undefined, 'two sessions share the title')
+  twins.resuming(asb.rowKey(rows[3]))
+  assert.strictEqual(runs(twins), 'c3')
+  twins.apply('133;A')
+  assert.strictEqual(runs(twins), undefined)
 })
 
 await check('placeKey separates hosts that share a path', () => {

@@ -1,0 +1,203 @@
+import { Injectable, NgZone } from '@angular/core'
+import { randomBytes } from 'crypto'
+import { Subject, merge } from 'rxjs'
+import { startWith } from 'rxjs/operators'
+import { AppService, BaseTabComponent, HotkeysService, NotificationsService, SplitTabComponent } from 'tabby-core'
+
+import { OscReader, STATUS_QUERY_REPLY, State, TerminalAgents, mostUrgent } from './agentStatus'
+
+export const NEXT_WAITING_HOTKEY = 'agent-sessions-next-waiting'
+
+/** Static on purpose: an animated title once kept Tabby's main process at 100% CPU on macOS. */
+const COLORS: Partial<Record<State, string>> = {
+  blocked: '#f0a020',
+  error: '#e5534b',
+  done: '#3fb26f',
+  working: 'rgba(128, 140, 155, .75)',
+}
+
+/** First in a session's middleware, since Tabby's own keeps some sequences to itself. Passes everything on. */
+class AgentTap {
+  readonly outputToSession$ = new Subject<Buffer>()
+  readonly outputToTerminal$ = new Subject<Buffer>()
+  private reader = new OscReader()
+
+  constructor(private onOsc: (osc: string) => void) { }
+
+  feedFromSession(data: Buffer): void {
+    this.reader.read(data).forEach(this.onOsc)
+    this.outputToTerminal$.next(data)
+  }
+
+  feedFromTerminal(data: Buffer): void {
+    this.outputToSession$.next(data)
+  }
+
+  close(): void {
+    this.outputToSession$.complete()
+    this.outputToTerminal$.complete()
+  }
+}
+
+/** Listens to every terminal for what its agent reports, and shows it on the tab's header. ADR-0003. */
+@Injectable({ providedIn: 'root' })
+export class AgentStatusService {
+  /** The terminal whose agent reported something new. */
+  readonly changed$ = new Subject<any>()
+  private agents = new Map<any, TerminalAgents>()
+  private tapped = new WeakSet<object>()
+  private painted = new WeakSet<object>()
+
+  constructor(
+    private app: AppService,
+    private notifications: NotificationsService,
+    private zone: NgZone,
+    hotkeys: HotkeysService,
+  ) {
+    // Agents report their resume command only where this is set; new terminals inherit it.
+    process.env.OSC7577_TOKEN = randomBytes(24).toString('base64url')
+
+    merge(app.tabsChanged$, app.tabOpened$).pipe(startWith(null)).subscribe(() => this.attach())
+    app.activeTabChange$.subscribe(() => this.look())
+    window.addEventListener('focus', () => this.zone.run(() => this.look()))
+    hotkeys.hotkey$.subscribe(id => {
+      if (id === NEXT_WAITING_HOTKEY) {
+        this.goToNextWaiting()
+      }
+    })
+    setInterval(() => this.dropKilled(), 2000)
+  }
+
+  of(terminal: any): TerminalAgents | undefined {
+    return this.agents.get(terminal)
+  }
+
+  private terminalsIn(top: BaseTabComponent): any[] {
+    return (top instanceof SplitTabComponent ? top.getAllTabs() : [top]).filter((t: any) => t.sessionChanged$)
+  }
+
+  private attach(): void {
+    for (const top of this.app.tabs) {
+      this.paint(top)
+      for (const terminal of this.terminalsIn(top)) {
+        if (this.agents.has(terminal)) {
+          continue
+        }
+        this.agents.set(terminal, new TerminalAgents())
+        terminal.sessionChanged$.pipe(startWith(terminal.session)).subscribe((s: any) => this.tap(terminal, s))
+        terminal.destroyed$.subscribe(() => this.agents.delete(terminal))
+      }
+    }
+  }
+
+  private tap(terminal: any, session: any): void {
+    if (!session?.middleware?.unshift || this.tapped.has(session)) {
+      return
+    }
+    this.tapped.add(session)
+    const agents = this.agents.get(terminal)!
+    this.tell(terminal, agents.ended())
+    const tap = new AgentTap(osc => {
+      const result = agents.apply(osc)
+      if (result === 'query') {
+        tap.outputToSession$.next(Buffer.from(STATUS_QUERY_REPLY))
+      } else {
+        this.tell(terminal, result)
+      }
+    })
+    session.middleware.unshift(tap)
+    session.closed$?.subscribe(() => this.tell(terminal, agents.ended()))
+  }
+
+  private tell(terminal: any, result: 'changed' | null): void {
+    if (result) {
+      this.zone.run(() => {
+        this.look()
+        this.changed$.next(terminal)
+      })
+    }
+  }
+
+  /** What is on screen has been seen, so a finished turn there needs no mark. */
+  private look(): void {
+    if (this.app.activeTab && document.hasFocus()) {
+      for (const terminal of this.terminalsIn(this.app.activeTab)) {
+        this.agents.get(terminal)?.see()
+      }
+    }
+  }
+
+  /** For shells that report nothing at their prompt. Over SSH Tabby lists no processes, so nothing is concluded. */
+  private async dropKilled(): Promise<void> {
+    for (const [terminal, agents] of this.agents) {
+      if (agents.running && await onlyShells(terminal).catch(() => false)) {
+        this.tell(terminal, agents.ended())
+      }
+    }
+  }
+
+  private urgent(top: BaseTabComponent): State | null {
+    return mostUrgent(this.terminalsIn(top).map(t => this.agents.get(t)?.urgent ?? null))
+  }
+
+  /**
+   * Lays the status over the tab's colour without setting it, so a colour the user or profile chose
+   * comes back by itself and is never saved over. A split's own colour is only its focused pane's.
+   */
+  private paint(top: BaseTabComponent): void {
+    if (this.painted.has(top)) {
+      return
+    }
+    this.painted.add(top)
+    let proto = Object.getPrototypeOf(top)
+    while (proto && !Object.getOwnPropertyDescriptor(proto, 'color')) {
+      proto = Object.getPrototypeOf(proto)
+    }
+    const own = proto && Object.getOwnPropertyDescriptor(proto, 'color')
+    if (own?.get && own.set) {
+      Object.defineProperty(top, 'color', {
+        configurable: true,
+        get: () => COLORS[this.urgent(top) ?? 'idle'] ?? own.get!.call(top),
+        set: value => own.set!.call(top, value),
+      })
+    }
+  }
+
+  private goToNextWaiting(): void {
+    const { tabs, activeTab } = this.app
+    const from = activeTab ? tabs.indexOf(activeTab) + 1 : 0
+    const next = [...tabs.slice(from), ...tabs.slice(0, from)].find(t => this.urgent(t) === 'blocked')
+    if (!next) {
+      this.notifications.info('No agent is waiting for you')
+      return
+    }
+    this.app.selectTab(next)
+    if (next instanceof SplitTabComponent) {
+      next.focus(this.terminalsIn(next).find(t => this.agents.get(t)?.urgent === 'blocked'))
+    }
+  }
+}
+
+const SHELL = /^-?(login|zsh|bash|sh|dash|ksh|fish|nu|pwsh|powershell|cmd|clink\w*|conhost|openconsole)(\.exe)?$/i
+const isShell = (command?: string) => SHELL.test((command ?? '').split(/[\\/]/).pop()!)
+
+/**
+ * Walks down from the terminal's first process. `session.getChildProcesses()` starts from what Tabby
+ * takes for the shell 2s after opening, which is the agent itself when that was started at once.
+ */
+async function onlyShells(terminal: any): Promise<boolean> {
+  const pty = terminal.session?.pty
+  if (!pty?.getChildProcessesInternal || !isShell(terminal.profile?.options?.command)) {
+    return false
+  }
+  const pids = [await pty.getPID()]
+  while (pids.length) {
+    for (const child of await pty.getChildProcessesInternal(pids.pop())) {
+      if (!isShell(child.command)) {
+        return false
+      }
+      pids.push(child.pid)
+    }
+  }
+  return true
+}

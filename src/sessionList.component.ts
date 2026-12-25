@@ -2,7 +2,7 @@ import { Component, ElementRef, EventEmitter, Input, NgZone, OnDestroy, OnInit, 
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser'
 import { homedir } from 'os'
 import { EMPTY, Subject, merge, of } from 'rxjs'
-import { startWith, switchMap, takeUntil } from 'rxjs/operators'
+import { filter, startWith, switchMap, takeUntil } from 'rxjs/operators'
 import {
   AppService,
   BaseTabComponent,
@@ -44,6 +44,8 @@ import {
   renameSession,
   resolveBinary,
 } from './asbutler'
+import { State } from './agentStatus'
+import { AgentStatusService } from './agentStatus.service'
 import { AGENT_ICONS, OTHER_AGENT_ICON, UI_ICONS } from './icons'
 
 /** Injected by webpack's DefinePlugin; tells you which bundle Tabby actually loaded. */
@@ -66,6 +68,8 @@ interface Place {
   /** The terminal stopped reporting a directory; this is the last one it reported. */
   held: boolean
   session: any
+  /** The tab the session runs in. */
+  terminal?: any
 }
 
 @Component({
@@ -139,6 +143,8 @@ interface Place {
 
         <div class="as-card" *ngFor="let s of visible; trackBy: trackRow"
              [class.as-selected]="selectedIds.has(key(s))"
+             [class.as-here]="here === key(s)" [class.as-waiting]="here === key(s) && hereState === 'blocked'"
+             [title]="here === key(s) ? 'Running in this terminal' + (hereState === 'blocked' ? ' · waiting for you' : '') : ''"
              [class.as-open]="openId === key(s)"
              [class.as-stale]="deleting.has(key(s))"
              (click)="onRowClick(s, $event)"
@@ -174,7 +180,7 @@ interface Place {
                   [title]="storeHint(s)">{{ s.store }}</span>
             <span class="as-tag as-orphan" *ngIf="s.orphan"
                   title="This session's directory no longer exists">orphan</span>
-            <span class="as-inuse" *ngIf="s.locked" title="Held by a running agent">in use</span>
+            <span class="as-inuse" *ngIf="s.locked && here !== key(s)" title="Held by a running agent">in use</span>
             <span class="as-dot" [title]="breakdown(s)">{{ s.messageCount }} msgs</span>
             <span class="as-dot" [title]="s.modifiedAt | date: 'yyyy-MM-dd HH:mm'">{{ ago(s.modifiedAt) }}</span>
             <span class="as-dot" *ngIf="s.subagents">{{ s.subagents }} subagent{{ s.subagents > 1 ? 's' : '' }}</span>
@@ -279,6 +285,8 @@ interface Place {
     .as-empty { padding: 28px 20px; text-align: center; color: var(--as-dim); }
     .as-card { padding: 10px 12px 10px 14px; border-bottom: 1px solid var(--as-line); cursor: default; }
     .as-card:hover { background: color-mix(in srgb, var(--theme-fg) 5%, transparent); }
+    .as-card.as-here { box-shadow: inset 3px 0 var(--theme-primary); }
+    .as-card.as-waiting { box-shadow: inset 3px 0 #f0a020; }
     .as-card.as-selected { background: color-mix(in srgb, var(--theme-primary) 18%, transparent); }
     .as-line { height: 22px; display: flex; align-items: center; gap: 6px; }
     .as-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -360,6 +368,9 @@ export class SessionListComponent implements OnInit, OnDestroy {
   lastError: string | null = null
   /** What was just copied, for the tick that confirms it. */
   copied: string | null = null
+  /** The row running in the terminal being followed, and what its agent is doing. */
+  here: string | null = null
+  hereState: State | null = null
   error: string | null = null
   loading = false
 
@@ -387,6 +398,7 @@ export class SessionListComponent implements OnInit, OnDestroy {
   private readonly onWindowFocus = () => this.zone.run(() => this.sync(true))
 
   constructor(
+    private agents: AgentStatusService,
     private app: AppService,
     private config: ConfigService,
     private el: ElementRef,
@@ -411,6 +423,16 @@ export class SessionListComponent implements OnInit, OnDestroy {
       switchMap(() => merge(...this.terminals().map(t => t.sessionChanged$ ?? EMPTY)).pipe(startWith(null))),
       takeUntil(this.destroyed),
     ).subscribe(() => this.sync(true))
+    this.agents.changed$.pipe(
+      filter(terminal => terminal === this.place.terminal),
+      takeUntil(this.destroyed),
+    ).subscribe(() => {
+      this.markRunning()
+      // A turn has just begun or ended, so this row, or a new one, is out of date.
+      if (this.hereState !== 'working' && !this.stale) {
+        this.load()
+      }
+    })
     window.addEventListener('focus', this.onWindowFocus)
     this.pollTimer = setInterval(() => this.sync(), 2000)
   }
@@ -755,6 +777,7 @@ export class SessionListComponent implements OnInit, OnDestroy {
     } else {
       session.write(Buffer.from(command + '\r'))
     }
+    this.agents.of(tab)?.resuming(this.key(s))
     // The click took the keyboard; the agent about to start needs it.
     tab.frontend?.focus?.()
   }
@@ -796,6 +819,13 @@ export class SessionListComponent implements OnInit, OnDestroy {
     return this.place.cwd ? 'No sessions for this directory' : ''
   }
 
+  private markRunning(): void {
+    const agents = this.stale ? undefined : this.agents.of(this.place.terminal)
+    const row = agents?.session(this.sessions, s => this.key(s))
+    this.here = row ? this.key(row) : null
+    this.hereState = agents?.state ?? null
+  }
+
   refresh(): void {
     this.load()
   }
@@ -822,6 +852,7 @@ export class SessionListComponent implements OnInit, OnDestroy {
 
     const moved = next.id !== this.place.id
     this.place = next
+    this.markRunning()
     if (moved) {
       this.cwdParts = next.cwd ? splitCwd(next.cwd, next.session?.ssh ? '' : homedir()) : ['', '']
       // These belong to the directory they were made in; a plain refresh keeps them.
@@ -883,6 +914,7 @@ export class SessionListComponent implements OnInit, OnDestroy {
     this.rowsId = id
     this.sessions = sessions
     this.applyFilter()
+    this.markRunning()
   }
 
   /**
@@ -973,7 +1005,7 @@ export class SessionListComponent implements OnInit, OnDestroy {
       const cwd = reported ?? this.lastCwd.get(tab)
       if (cwd) {
         this.lastCwd.set(tab, cwd)
-        return { id: placeKey(cwd, session.ssh ? session.ssh.profile ?? {} : undefined), cwd, held: !reported, session }
+        return { id: placeKey(cwd, session.ssh ? session.ssh.profile ?? {} : undefined), cwd, held: !reported, session, terminal: tab }
       }
     }
     return none

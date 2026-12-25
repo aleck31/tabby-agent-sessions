@@ -3,12 +3,15 @@ import { Injectable, NgModule } from '@angular/core'
 import {
   AppService,
   ConfigProvider,
+  HotkeyDescription,
+  HotkeyProvider,
   SplitTabComponent,
   TabsService,
   ToolbarButton,
   ToolbarButtonProvider,
 } from 'tabby-core'
 
+import { AgentStatusService, NEXT_WAITING_HOTKEY } from './agentStatus.service'
 import { DEFAULT_PANE_WIDTH_PX } from './paneWidth'
 import { SessionListComponent } from './sessionList.component'
 import { SessionPaneComponent } from './sessionPane.component'
@@ -68,6 +71,14 @@ export class AgentSessionsConfigProvider extends ConfigProvider {
       /** px; dragging the sidebar's edge saves it here. */
       width: DEFAULT_PANE_WIDTH_PX,
     },
+    hotkeys: { [NEXT_WAITING_HOTKEY]: [] },
+  }
+}
+
+@Injectable()
+export class AgentSessionsHotkeyProvider extends HotkeyProvider {
+  async provide(): Promise<HotkeyDescription[]> {
+    return [{ id: NEXT_WAITING_HOTKEY, name: 'Agent Sessions: go to the next agent waiting for you' }]
   }
 }
 
@@ -77,11 +88,12 @@ export class AgentSessionsConfigProvider extends ConfigProvider {
   providers: [
     { provide: ToolbarButtonProvider, useClass: AgentSessionsButtonProvider, multi: true },
     { provide: ConfigProvider, useClass: AgentSessionsConfigProvider, multi: true },
+    { provide: HotkeyProvider, useClass: AgentSessionsHotkeyProvider, multi: true },
   ],
 })
 export default class AgentSessionsModule {
-  /** Injected so it exists at startup and can restore an open sidebar. */
-  constructor(_sidebar: SidebarService) { }
+  /** Injected so they exist at startup: one restores an open sidebar, the other listens to every terminal. */
+  constructor(_sidebar: SidebarService, _status: AgentStatusService) { }
 }
 
 export { SessionPaneComponent }
