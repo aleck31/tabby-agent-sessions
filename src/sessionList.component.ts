@@ -394,6 +394,7 @@ export class SessionListComponent implements OnInit, OnDestroy {
   /** Anchor for shift-click ranges. */
   private anchorId: string | null = null
   private pollTimer: any
+  private polledAt = 0
   /** Discards responses from a query the place has already moved past. */
   private generation = 0
   private syncStarted = 0
@@ -441,7 +442,7 @@ export class SessionListComponent implements OnInit, OnDestroy {
       }
     })
     window.addEventListener('focus', this.onWindowFocus)
-    this.pollTimer = setInterval(() => this.sync(), 2000)
+    this.zone.runOutsideAngular(() => { this.pollTimer = setInterval(() => this.poll(), 2000) })
   }
 
   ngOnDestroy(): void {
@@ -840,6 +841,22 @@ export class SessionListComponent implements OnInit, OnDestroy {
 
   refresh(): void {
     this.load()
+  }
+
+  /**
+   * Catches a plain `cd`, which leaves at least a new prompt. Anything quiet, or busy with an agent, is
+   * left alone, and nothing is redrawn unless the place changed: this runs all day on battery.
+   */
+  private async poll(): Promise<void> {
+    const terminal = this.terminals()[0]
+    if (!document.hasFocus() || this.agents.of(terminal)?.running || !this.agents.printedSince(terminal, this.polledAt)) {
+      return
+    }
+    this.polledAt = Date.now()
+    const next = await this.currentPlace()
+    if (next.id !== this.place.id || next.held !== this.place.held) {
+      this.zone.run(() => this.sync())
+    }
   }
 
   /** Only re-queries when the place changed, or on `returning` to it with rows gone old: each call costs a scan. */

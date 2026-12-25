@@ -41,7 +41,7 @@ The agents report all this themselves, also over SSH. Seen with Claude Code 2.1.
 ## How it works
 
 - Tabby has no sidebar API, so the plugin adds one element to the row Tabby's window is laid out in. If a Tabby release has no such row, the button opens the same list in a split pane instead
-- The directory comes from the focused terminal (`session.getWorkingDirectory()`), polled every 2s because Tabby emits no event for a `cd`
+- The directory comes from the focused terminal (`session.getWorkingDirectory()`), checked within 2s of the terminal printing something, because Tabby emits no event for a `cd`
 - Agent status comes from [OSC 7501](https://www.superlogical.com/rex/docs/build/program-status) in the terminal's output. Which session is running comes from the resume command an agent reports ([OSC 7577](https://www.superlogical.com/rex/docs/build/program-resume), Kiro) or from its terminal title (Claude Code, Kiro's v2 engine; Codex when `tui.terminal_title` includes `thread-name`); if two sessions share the title, no card is marked
 - Sessions come from `asbutler list --path <cwd>` as JSON; nothing is parsed here, so an agent added to asbutler appears in Tabby by itself
 

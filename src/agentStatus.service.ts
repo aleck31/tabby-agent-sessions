@@ -9,6 +9,8 @@ import { AGENT_ICONS } from './icons'
 
 export const NEXT_WAITING_HOTKEY = 'agent-sessions-next-waiting'
 
+const QUIET_MS = 1500
+
 /** Static on purpose: an animated title once kept Tabby's main process at 100% CPU on macOS. */
 const COLORS: Partial<Record<State, string>> = {
   blocked: '#f0a020',
@@ -27,10 +29,11 @@ class AgentTap {
   readonly outputToTerminal$ = new Subject<Buffer>()
   private reader = new OscReader()
 
-  constructor(private onOsc: (osc: string) => void) { }
+  constructor(private onOsc: (osc: string) => void, private onOutput: () => void) { }
 
   feedFromSession(data: Buffer): void {
     this.reader.read(data).forEach(this.onOsc)
+    this.onOutput()
     this.outputToTerminal$.next(data)
   }
 
@@ -52,6 +55,8 @@ export class AgentStatusService {
   private agents = new Map<any, TerminalAgents>()
   private tapped = new WeakSet<object>()
   private painted = new WeakSet<object>()
+  private lastOutput = new WeakMap<object, number>()
+  private checking = new WeakSet<object>()
 
   constructor(
     private app: AppService,
@@ -70,11 +75,15 @@ export class AgentStatusService {
         this.goToNextWaiting()
       }
     })
-    setInterval(() => this.dropKilled(), 2000)
   }
 
   of(terminal: any): TerminalAgents | undefined {
     return this.agents.get(terminal)
+  }
+
+  /** True as well for a terminal that has printed nothing yet, or that could not be listened to. */
+  printedSince(terminal: any, time: number): boolean {
+    return (this.lastOutput.get(terminal) ?? Infinity) >= time
   }
 
   private terminalsIn(top: BaseTabComponent): any[] {
@@ -109,7 +118,7 @@ export class AgentStatusService {
       } else {
         this.tell(terminal, result)
       }
-    })
+    }, () => this.checkOnceQuiet(terminal, agents))
     session.middleware.unshift(tap)
     session.closed$?.subscribe(() => this.tell(terminal, agents.ended()))
   }
@@ -132,13 +141,28 @@ export class AgentStatusService {
     }
   }
 
-  /** For shells that report nothing at their prompt. Over SSH Tabby lists no processes, so nothing is concluded. */
-  private async dropKilled(): Promise<void> {
-    for (const [terminal, agents] of this.agents) {
+  /**
+   * For shells that report nothing at their prompt: a killed agent leaves at least the prompt's output
+   * behind, so look once the terminal has gone quiet. Polling instead would cost power all the time.
+   */
+  private checkOnceQuiet(terminal: any, agents: TerminalAgents): void {
+    this.lastOutput.set(terminal, Date.now())
+    if (!agents.running || this.checking.has(terminal)) {
+      return
+    }
+    this.checking.add(terminal)
+    const check = async () => {
+      const wait = this.lastOutput.get(terminal)! + QUIET_MS - Date.now()
+      if (wait > 0) {
+        setTimeout(check, wait)
+        return
+      }
+      this.checking.delete(terminal)
       if (agents.running && await onlyShells(terminal).catch(() => false)) {
         this.tell(terminal, agents.ended())
       }
     }
+    this.zone.runOutsideAngular(() => setTimeout(check, QUIET_MS))
   }
 
   private urgent(top: BaseTabComponent): State | null {
@@ -198,6 +222,8 @@ const SHELL = /^-?(login|zsh|bash|sh|dash|ksh|fish|nu|pwsh|powershell|cmd|clink\
 const isShell = (command?: string) => SHELL.test((command ?? '').split(/[\\/]/).pop()!)
 
 /**
+ * Over SSH Tabby lists no processes, so nothing is concluded there.
+ *
  * Walks down from the terminal's first process. `session.getChildProcesses()` starts from what Tabby
  * takes for the shell 2s after opening, which is the agent itself when that was started at once.
  */
