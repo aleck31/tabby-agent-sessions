@@ -28,6 +28,7 @@ import {
   localRunner,
   needsAllWithId,
   placeKey,
+  plainText,
   remoteRunner,
   isPlaceholderTitle,
   isTrustedCwd,
@@ -180,21 +181,29 @@ interface Place {
           </div>
           <!-- Double-clicking a word here selects it instead of resuming. -->
           <div class="as-details" *ngIf="openId === key(s)" (dblclick)="$event.stopPropagation()">
+            <div class="as-buttons">
+              <button class="as-primary" *ngIf="isResumable(s)" (click)="$event.stopPropagation(); resume(s)">
+                <span class="as-ic" [innerHTML]="ui.resume"></span>Resume</button>
+              <button *ngIf="isRenamable(s)" (click)="$event.stopPropagation(); startRename(s)">Rename</button>
+              <button class="as-danger" (click)="$event.stopPropagation(); remove(s)">Delete</button>
+            </div>
             <div class="as-note" *ngIf="!last && !lastError">Reading the last turn…</div>
             <div class="as-note" *ngIf="lastError">{{ lastError }}</div>
             <ng-container *ngIf="last">
-              <div class="as-said" *ngIf="last.user"><b>You</b><p>{{ last.user }}</p></div>
-              <div class="as-said" *ngIf="last.agent"><b>{{ agentName(s.agent) }}</b><p>{{ last.agent }}</p></div>
+              <ng-container *ngFor="let who of ['user', 'agent']">
+                <div class="as-said" *ngIf="last[who]" [class.as-you]="who === 'user'">
+                  <b>{{ who === 'user' ? 'You' : agentName(s.agent) }}</b>
+                  <button class="as-act" [title]="copied === who ? 'Copied' : 'Copy the whole message'"
+                          (click)="$event.stopPropagation(); copy(who)"
+                          [innerHTML]="copied === who ? ui.copied : ui.copy"></button>
+                  <p>{{ plainText(last[who]) }}</p>
+                </div>
+              </ng-container>
               <div class="as-note" *ngIf="!last.user && !last.agent">No text in the last turn</div>
             </ng-container>
             <div class="as-facts">{{ breakdown(s) }}<br>
               {{ s.modifiedAt | date: 'yyyy-MM-dd HH:mm' }} · {{ s.sizeHuman }}<br>
               <code>{{ s.id }}</code></div>
-            <div class="as-buttons">
-              <button class="as-primary" *ngIf="isResumable(s)" (click)="$event.stopPropagation(); resume(s)">Resume</button>
-              <button *ngIf="isRenamable(s)" (click)="$event.stopPropagation(); startRename(s)">Rename</button>
-              <button class="as-danger" (click)="$event.stopPropagation(); remove(s)">Delete</button>
-            </div>
           </div>
         </div>
       </div>
@@ -289,17 +298,23 @@ interface Place {
     .as-orphan { color: #c98a1b; border-color: currentColor; }
     .as-inuse { display: inline-flex; align-items: center; gap: 5px; color: #3fa66a; }
     .as-inuse::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
-    .as-details { margin-top: 9px; padding-top: 9px; border-top: 1px dashed var(--as-line); user-select: text; }
-    .as-note { margin-bottom: 8px; color: var(--as-dim); font-style: italic; overflow-wrap: anywhere; }
-    .as-said { margin-bottom: 8px; }
-    .as-said b { font-size: 12px; font-weight: 600; color: var(--as-dim); }
-    .as-said p { margin: 0; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-    .as-facts { margin-bottom: 10px; color: var(--as-dim); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
-    .as-facts code { padding: 0; background: none; color: inherit; font-size: 11.5px; }
-    .as-buttons { display: flex; gap: 8px; user-select: none; }
-    .as-buttons button { height: 28px; padding: 0 12px; border-radius: 6px; background: var(--as-field); color: var(--as-strong); }
+    .as-details { margin-top: 9px; user-select: text; }
+    .as-buttons { display: flex; gap: 8px; margin-bottom: 10px; user-select: none; }
+    .as-buttons button { height: 28px; padding: 0 12px; display: flex; align-items: center; gap: 6px; border-radius: 6px;
+                         background: var(--as-field); color: var(--as-strong); }
     .as-buttons .as-primary { background: var(--theme-primary); color: #fff; }
     .as-buttons .as-danger { margin-left: auto; padding: 0 4px; background: none; color: var(--as-red); }
+    .as-note { margin-bottom: 8px; color: var(--as-dim); font-style: italic; overflow-wrap: anywhere; }
+    /* Yours is filled and the agent's outlined, so who said what shows before reading. */
+    .as-said { margin-bottom: 8px; padding: 6px 10px 9px; display: grid; grid-template-columns: 1fr auto; align-items: center;
+               border: 1px solid var(--as-line); border-radius: 8px; }
+    .as-said.as-you { background: var(--as-field); border-color: transparent; }
+    .as-said b { font-size: 12px; font-weight: 600; color: var(--as-dim); }
+    .as-said .as-act { margin-right: -5px; }
+    .as-said p { grid-column: 1 / -1; margin: 0; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical;
+                 overflow: hidden; overflow-wrap: anywhere; }
+    .as-facts { color: var(--as-dim); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
+    .as-facts code { padding: 0; background: none; color: inherit; font-size: 11.5px; }
   `],
 })
 export class SessionListComponent implements OnInit, OnDestroy {
@@ -319,6 +334,7 @@ export class SessionListComponent implements OnInit, OnDestroy {
   readonly build = __PLUGIN_BUILD__
   readonly ago = ago
   readonly shortModel = shortModel
+  readonly plainText = plainText
   readonly ui: Record<keyof typeof UI_ICONS, SafeHtml>
   selectedIds = new Set<string>()
   /** Rows being deleted; an agent's own CLI can take seconds. */
@@ -330,6 +346,8 @@ export class SessionListComponent implements OnInit, OnDestroy {
   openId: string | null = null
   last: LastTurn | null = null
   lastError: string | null = null
+  /** Whose message was just copied, for the tick that confirms it. */
+  copied: string | null = null
   error: string | null = null
   loading = false
 
@@ -550,6 +568,12 @@ export class SessionListComponent implements OnInit, OnDestroy {
         this.lastError = `Could not read the last turn: ${e.message ?? String(e)}`
       }
     }
+  }
+
+  copy(who: string): void {
+    this.platform.setClipboard({ text: this.last![who as keyof LastTurn]! })
+    this.copied = who
+    setTimeout(() => this.copied = null, 1500)
   }
 
   /** Prefills empty for a placeholder title, so asbutler's synthesised text is never committed. */

@@ -299,7 +299,8 @@ await check('lastTurnOf takes the prompt and the final reply, skipping empty one
     { role: 'assistant', text: 'Done: `a.ts`\n\n| a | b |\n|---|---|\n' },
     { role: 'assistant', text: '  ' },
   ] }] })
-  assert.deepStrictEqual(turn, { user: 'Brief fix it', agent: 'Done: a.ts | a | b |' })
+  assert.strictEqual(turn.user, '# Brief\n\nfix **it**', 'kept as written, for copying')
+  assert.deepStrictEqual([turn.user, turn.agent].map(asb.plainText), ['Brief fix it', 'Done: a.ts | a | b |'])
   assert.deepStrictEqual(asb.lastTurnOf({ turns: [] }), { user: undefined, agent: undefined })
 })
 

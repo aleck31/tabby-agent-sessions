@@ -477,15 +477,15 @@ export function lastTurnOf(shown: { turns?: { messages?: { role: string, text?: 
   const messages = (shown.turns?.[shown.turns.length - 1]?.messages ?? []).filter(m => m.text?.trim())
   const agent = messages.filter(m => m.role !== 'user')
   return {
-    user: plainText(messages.find(m => m.role === 'user')?.text),
-    agent: plainText(agent[agent.length - 1]?.text),
+    user: messages.find(m => m.role === 'user')?.text?.trim(),
+    agent: agent[agent.length - 1]?.text?.trim(),
   }
 }
 
 /** One paragraph without the Markdown marks that only add noise at card size. */
-function plainText(text: string | undefined): string | undefined {
+export function plainText(text: string): string {
   return text
-    ?.replace(/^\s*(#{1,6}\s+|```.*$|[-=|:\s]{3,}$)/gm, '')
+    .replace(/^\s*(#{1,6}\s+|```.*$|[-=|:\s]{3,}$)/gm, '')
     .replace(/\*\*|`/g, '')
     .replace(/\s+/g, ' ')
     .trim()
